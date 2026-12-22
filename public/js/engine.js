@@ -208,6 +208,9 @@ export function resolveTurn(state, orders) {
   [0, 1].forEach(p => { const e = ordersError(state, p, orders[p]); if (e) throw new Error(`Player ${p + 1}: ${e}`); });
   const s = clone(state);
   const events = [];
+  // When both teams brought the same creature, say whose it is.
+  const nameOf = c => (s.creatures.some(x => x.id === c.id && x.owner !== c.owner) ? `Player ${c.owner + 1}'s ` : '') + CREATURES[c.id].name;
+  const plain = c => CREATURES[c.id].name;
   const ev = (text, info = {}) => events.push({ text, ...info, view: view(s) });
   const over = () => s.phase === 'over';
   const tie = Object.fromEntries(s.creatures.map(c => [c.uid, rand(s)]));
@@ -223,7 +226,7 @@ export function resolveTurn(state, orders) {
       if (c.ko || c.pos == null || c.hp > 0) continue;
       if (c.id === 'phoenix' && !c.reborn) {
         c.reborn = true; c.hp = Math.round(c.max * RULES.rebirth); c.fx = {};
-        ev('Phoenix rises from its ashes with Rebirth.', { side: c.owner, tiles: [c.pos], kind: 'heal' });
+        ev(`${nameOf(c)} rises from its ashes with Rebirth.`, { side: c.owner, tiles: [c.pos], kind: 'heal' });
       } else {
         const pos = c.pos;
         c.ko = true; c.pos = null; c.hp = 0; c.fx = {};
@@ -297,7 +300,7 @@ export function resolveTurn(state, orders) {
       const mine = steppers.filter(c => c.owner === p);
       if (!mine.length) continue;
       const slowed = mine.find(c => has(s, c, 'labyrinth') && c.fx.labyrinth.until === s.turn + 1);
-      ev(`Player ${p + 1}: ${mine.map(nameOf).join(' and ')} ${mine.length > 1 ? 'step' : 'steps'}.${slowed ? ` Labyrinth slows ${nameOf(slowed)}.` : ''}`, { side: p, tiles: mine.map(c => c.pos), kind: 'step' });
+      ev(`Player ${p + 1}: ${mine.map(plain).join(' and ')} ${mine.length > 1 ? 'step' : 'steps'}.${slowed ? ` Labyrinth slows ${plain(slowed)}.` : ''}`, { side: p, tiles: mine.map(c => c.pos), kind: 'step' });
     }
   }
 

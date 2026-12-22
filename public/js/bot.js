@@ -1,0 +1,102 @@
+// The CPU player. It only uses what a human opponent could see: the board, HP, effects,
+// and which moves an enemy has already shown. It never looks at the other player's orders.
+import { CREATURES, MOVES, COST_CAP, TEAM_SIZE, RULES } from './data.js';
+import * as E from './engine.js';
+
+const pick = (r, a) => a[Math.floor(r() * a.length)];
+const BASE = { ascend: 14, reverseScale: 24, wingGust: 18, submerge: 30, downpour: 14, camouflage: 14, healingGlow: 20, maze: 26, curse: 24, petrify: 18 };
+
+function guesses(s, e) {
+  const opts = E.stepOptions(s, e);
+  return [{ pos: e.pos, w: opts.length ? 0.4 : 1 }, ...opts.map(pos => ({ pos, w: 0.6 / opts.length }))];
+}
+function squareScore(s, c, mv, tiles) {
+  const foes = E.active(s, 1 - c.owner);
+  let v = 0;
+  for (const e of foes) for (const g of guesses(s, e)) {
+    const t = mv.melee && !foes.some(x => E.rowOf(x.pos) === 0) ? tiles.map(p => p + 3) : tiles;
+    const n = t.filter(p => p === g.pos).length * mv.hits;
+    if (n) v += g.w * Math.min(e.hp, n * E.hitDamage(s, c, { ...e, pos: g.pos }, mv, E.powerOf(s, c, mv))) * (e.hp < 80 ? 1.3 : 1);
+  }
+  if (mv.ignite || mv.burn) v += 8;
+  if (mv.blind || mv.screech || mv.clamp) v += 8;
+  return v;
+}
+// How much damage a creature could expect if it ended its step on this square.
+function danger(s, c, pos) {
+  const mates = E.active(s, c.owner).filter(a => a !== c);
+  const frontHeld = pos < 3 || mates.some(a => E.rowOf(a.pos) === 0);
+  const here = { ...c, pos };
+  let v = 0;
+  for (const e of E.active(s, 1 - c.owner)) {
+    const pool = (e.used.length === 4 ? e.used : CREATURES[e.id].moves).filter(id => MOVES[id].power && !E.cooldownLeft(s, e, id) && !E.isCursed(s, e, id));
+    const est = pool.map(id => {
+      const mv = MOVES[id];
+      if (mv.melee && E.rowOf(pos) === 1 && frontHeld) return 0;
+      const opts = E.patternOptions(mv);
+      const chance = opts ? opts.filter(o => o.includes(pos) || (mv.melee && o.includes(pos - 3))).length / opts.length : 0.5;
+      return Math.min(1, chance * (pos === c.pos ? 1.3 : 1)) * mv.hits * E.hitDamage(s, e, here, mv);
+    });
+    if (est.length) v += Math.max(...est) * 0.5 + est.reduce((a, b) => a + b, 0) / est.length * 0.5;
+    if (e.id === 'medusa' && E.laneOf(e.pos) === E.laneOf(pos) && c.gaze) v += 15;
+  }
+  if (E.tileOn(s, c.owner, pos, 'fire') && !E.has(s, c, 'ascend')) v += RULES.fireSquare;
+  if (c.id === 'dragon' && pos !== c.pos) v += 6 * c.hoard + 4;
+  return v;
+}
+// How well a creature trades with the enemies on the board.
+function matchup(s, c) {
+  const foes = E.active(s, 1 - c.owner);
+  const best = (a, d, ids) => Math.max(0, ...ids.filter(id => MOVES[id].power).map(id => MOVES[id].hits * E.hitDamage(s, a, { ...d, pos: d.pos ?? 0 }, MOVES[id])));
+  return foes.reduce((v, e) => v + best(c, e, c.moves) / e.hp - best(e, c, CREATURES[e.id].moves) / c.hp, 0);
+}
+export function botReplacements(s, p) {
+  return E.reserve(s, p).sort((a, b) => matchup(s, b) - matchup(s, a)).slice(0, s.pending[p].length).map(c => c.uid);
+}
+export function randomTeam(r = Math.random) {
+  const mix = a => a.map(v => [r(), v]).sort((x, y) => x[0] - y[0]).map(v => v[1]);
+  for (;;) {
+    const ids = mix(Object.keys(CREATURES)).slice(0, TEAM_SIZE);
+    if (ids.reduce((n, id) => n + CREATURES[id].cost, 0) > COST_CAP) continue;
+    const spots = mix([0, 1, 2, 3, 4, 5]);
+    return ids.map((id, i) => ({ id, moves: CREATURES[id].moves.slice(0, 4), pos: i < 2 ? spots[i] : null }));
+  }
+}
+
+export function botOrders(s, p, r = Math.random) {
+  const orders = {}, foes = E.active(s, 1 - p);
+  for (const c of E.active(s, p)) {
+    const taken = Object.values(orders).map(o => o.switchTo);
+    const bench = E.reserve(s, p).filter(b => !taken.includes(b.uid));
+    const inn = bench.sort((a, b) => matchup(s, b) - matchup(s, a))[0];
+    if (inn && s.turn > 1 && matchup(s, inn) - matchup(s, c) > 0.5 && r() < 0.25) { orders[c.uid] = { switchTo: inn.uid }; continue; }
+    const ally = E.active(s, p).find(a => a !== c);
+    const steps = E.stepOptions(s, c, ally ? orders[ally.uid] || {} : {});
+    const spots = [c.pos, ...steps].map(q => [danger(s, c, q) * (0.6 + r() * 0.8), q]).sort((a, b) => a[0] - b[0]);
+    const o = { step: spots[0][1] === c.pos ? null : spots[0][1], move: null };
+    // A later order must not break an earlier one
+    if (ally && orders[ally.uid]?.step === c.pos && o.step == null && !E.canStep(s, c)) delete orders[ally.uid].step;
+    let best = -1;
+    for (const id of c.moves.filter(id => E.canUse(s, c, id))) {
+      const mv = MOVES[id], opts = E.patternOptions(mv);
+      let cands = [];
+      if (opts) cands = opts.map(tiles => ({ target: { tiles, ...(mv.reposition ? { to: pick(r, [0, 1, 2, 3, 4, 5].filter(q => q !== tiles[0])) } : {}) }, v: squareScore(s, c, mv, tiles) }));
+      else if (mv.pattern === 'random3') cands = [{ target: null, v: squareScore(s, c, mv, [0, 1, 2, 3, 4, 5]) / 2 }];
+      else if (mv.pattern === 'three') for (let q = 0; q < 6; q++) cands.push({ target: { tiles: [q, q, q] }, v: squareScore(s, c, mv, [q, q, q]) });
+      else {
+        let target = null;
+        if (mv.pattern === 'enemy') target = { uid: pick(r, foes).uid };
+        if (mv.pattern === 'copy') target = { uid: pick(r, [...foes, ...E.active(s, p).filter(a => a !== c)]).uid };
+        if (mv.pattern === 'maze') { const a = pick(r, [0, 1, 2, 3, 4, 5]); target = { tiles: [a, pick(r, [0, 1, 2, 3, 4, 5].filter(q => q !== a))] }; }
+        let v = BASE[id];
+        if (id === 'healingGlow') v = E.active(s, p).reduce((x, a) => x + Math.min(65, a.max - a.hp), 0) * 0.7;
+        cands = [{ target, v }];
+      }
+      for (const k of cands) { const v = k.v * (0.75 + r() * 0.5); if (v > best) { best = v; o.move = { id, target: k.target }; } }
+    }
+    orders[c.uid] = o;
+  }
+  // Drop any step that turned out illegal once both orders were known
+  if (E.ordersError(s, p, orders)) for (const o of Object.values(orders)) if (!o.switchTo) o.step = null;
+  return orders;
+}

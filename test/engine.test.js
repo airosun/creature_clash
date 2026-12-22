@@ -225,3 +225,30 @@ test('the same seed gives the same result', () => {
   const o = { '0-0': mv('sparkingEmbers') };
   assert.deepEqual(run(s, o), run(s, o));
 });
+
+test('CPU: plays legal orders and beats random play', async () => {
+  const { botOrders, botReplacements, randomTeam } = await import('../public/js/bot.js');
+  let seed = 5; const r = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const dumb = (s, p) => {
+    const o = {};
+    for (const c of E.active(s, p)) {
+      const ids = c.moves.filter(id => E.canUse(s, c, id) && E.patternOptions(MOVES[id]) && !MOVES[id].reposition);
+      const id = ids[Math.floor(r() * ids.length)], opts = id && E.patternOptions(MOVES[id]);
+      o[c.uid] = { step: null, move: id ? { id, target: { tiles: opts[Math.floor(r() * opts.length)] } } : null };
+    }
+    return o;
+  };
+  let wins = 0;
+  for (let n = 0; n < 60; n++) {
+    let s = E.createBattle([randomTeam(r), randomTeam(r)], n);
+    while (s.phase !== 'over' && s.turn < 200) s = (s.phase === 'replace' ? E.resolveReplacements(s, [0, 1].map(p => botReplacements(s, p))) : E.resolveTurn(s, [dumb(s, 0), botOrders(s, 1, r)])).state;
+    assert.equal(s.phase, 'over');
+    wins += s.winner === 1;
+  }
+  assert.ok(wins > 45, `won ${wins} of 60`);
+});
+
+test('mirrored creatures are named by owner', () => {
+  const o = run(setup([['griffin', 0], ['unicorn', 5]], [['griffin', 0], ['medusa', 5]]), { '0-0': mv('clawStrike', { tiles: [0, 1] }) });
+  assert.match(text(o), /Player 1's Griffin uses Claw Strike\. Player 2's Griffin takes/);
+});

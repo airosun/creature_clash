@@ -1,6 +1,6 @@
 # Creature Clash
 
-A two-player grid battler with creatures from mythology. This is a local prototype: both players share one device and pass it back and forth.
+A two-player grid battler with creatures from mythology. Play against the CPU, or share one device with a friend and pass it back and forth.
 
 ## Run it
 
@@ -9,7 +9,7 @@ Needs Node 18 or newer. There is nothing to install.
 ```
 npm start        # http://localhost:3000
 npm test         # rules tests
-npm run sim      # balance check: thousands of matches between simple bots
+npm run sim      # balance check: thousands of matches between CPU players
 ```
 
 On Render, create a Static Site with `public` as the publish directory, or a Web Service with `npm start`.
@@ -21,7 +21,8 @@ On Render, create a Static Site with `public` as the publish directory, or a Web
 | `public/js/data.js` | Every creature, move and balance number |
 | `public/js/engine.js` | The rules. No browser code, so a server can run it for online play |
 | `public/js/ui.js` | Screens and input |
-| `scripts/bot.js`, `scripts/sim.js` | The bots and the balance check |
+| `public/js/bot.js` | The CPU player |
+| `scripts/sim.js` | The balance check |
 | `test/engine.test.js` | Rules tests |
 
 ## Rules

@@ -1,7 +1,7 @@
 // Balance check: node scripts/sim.js [matches]
 import { CREATURES, MOVES, COST_CAP } from '../public/js/data.js';
 import * as E from '../public/js/engine.js';
-import { botOrders } from './bot.js';
+import { botOrders, botReplacements } from '../public/js/bot.js';
 
 const N = Number(process.argv[2]) || 2000;
 let seed = 7;
@@ -22,7 +22,7 @@ for (let n = 0; n < N; n++) {
   const teams = [team(), team()];
   let s = E.createBattle(teams, n);
   while (s.phase !== 'over' && s.turn < 200) {
-    if (s.phase === 'replace') { s = E.resolveReplacements(s, [0, 1].map(p => shuffle(E.reserve(s, p)).slice(0, s.pending[p].length).map(c => c.uid))).state; continue; }
+    if (s.phase === 'replace') { s = E.resolveReplacements(s, [0, 1].map(p => botReplacements(s, p))).state; continue; }
     const out = E.resolveTurn(s, [botOrders(s, 0, r), botOrders(s, 1, r)]);
     for (const e of out.events) if (e.element && e.actor) { const nm = e.text.match(/uses (.+?)\./)[1]; uses[nm] = (uses[nm] || 0) + 1; if (e.kind === 'hit') hits[nm] = (hits[nm] || 0) + 1; }
     s = out.state;
