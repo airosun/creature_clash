@@ -1,1 +1,47 @@
-# creature_clash
+# Creature Clash
+
+A two-player grid battler with creatures from mythology. This is a local prototype: both players share one device and pass it back and forth.
+
+## Run it
+
+Needs Node 18 or newer. There is nothing to install.
+
+```
+npm start        # http://localhost:3000
+npm test         # rules tests
+npm run sim      # balance check: thousands of matches between simple bots
+```
+
+On Render, create a Static Site with `public` as the publish directory, or a Web Service with `npm start`.
+
+## Where things are
+
+| File | What it holds |
+|---|---|
+| `public/js/data.js` | Every creature, move and balance number |
+| `public/js/engine.js` | The rules. No browser code, so a server can run it for online play |
+| `public/js/ui.js` | Screens and input |
+| `scripts/bot.js`, `scripts/sim.js` | The bots and the balance check |
+| `test/engine.test.js` | Rules tests |
+
+## Rules
+
+- Teams have 4 creatures costing 14 points or less, with 4 moves each. 2 start on the grid and 2 in reserve.
+- Each turn, each active creature can step one square and use one move, or switch instead.
+- Order: switches, moves that go first, steps, all other moves by Speed, then burns and burning squares.
+- Attacks hit squares, not creatures. Melee reaches the back row only when the front row is empty.
+- Damage = power x (user's element stat / target's Defense) x affinity (weak 1.5, resist 0.5).
+
+Rules the original design left open, and what the prototype does:
+
+- Switching out clears every effect. Cooldowns keep running.
+- A replacement for a knocked-out creature enters on the same square.
+- Hoard adds 10% damage per turn on the same square, up to 30%.
+- Gatekeeper takes 10% of max HP and cannot knock a creature out.
+- Treasure Guard reduces damage by 25%.
+- Labyrinth lowers Speed by 15% for the current and next turn.
+- Speed ties are broken at random.
+
+## Credits
+
+Icons by Lorc, Delapouite and contributors at [game-icons.net](https://game-icons.net), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Cerberus and Phoenix combine several of them. Fonts: Grenze and Atkinson Hyperlegible, both under the SIL Open Font License.

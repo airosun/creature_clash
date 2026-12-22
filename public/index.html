@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Creature Clash</title>
+<meta name="description" content="A two-player grid battler with creatures from mythology.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Creature Clash</h1>
+  <button type="button" data-act="rules" class="quiet">How to play</button>
+  <button type="button" data-act="restart" class="quiet" id="restart" hidden>New match</button>
+</header>
+<main id="app"></main>
+<footer>Icons by Lorc, Delapouite and contributors at <a href="https://game-icons.net">game-icons.net</a>, CC BY 3.0.</footer>
+<dialog id="dlg"></dialog>
+<div id="live" class="sr" aria-live="polite"></div>
+<script type="module" src="js/ui.js"></script>
+</body>
+</html>

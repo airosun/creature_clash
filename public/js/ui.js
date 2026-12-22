@@ -1,0 +1,385 @@
+import { CREATURES, MOVES, ELEMENTS, RULES, COST_CAP, TEAM_SIZE, PATTERN_TEXT } from './data.js';
+import * as E from './engine.js';
+import { icon } from './icons.js';
+
+const $ = s => document.querySelector(s);
+const app = $('#app'), dlg = $('#dlg');
+const ALL = [0, 1, 2, 3, 4, 5];
+const SQUARE = ['front left', 'front middle', 'front right', 'back left', 'back middle', 'back right'];
+const P = p => `Player ${p + 1}`;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('cc-' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('cc-' + k, JSON.stringify(v)); } catch { /* storage is optional */ } },
+};
+
+const fresh = () => ({ screen: 'setup', p: 0, teams: [[], []], focus: 'dragon', state: null, orders: [{}, {}], sel: null, msg: '', log: [], picks: [[], []] });
+let G = fresh();
+let skipPass = store.get('skipPass', false);
+let timer = null;
+
+/* ---------- mosaic texture ---------- */
+// Roman black-and-white floors: dark figures on pale stone cubes, framed in the player's color.
+function mosaic(base, spread, size = 9, n = 22) {
+  const c = document.createElement('canvas'); c.width = c.height = size * n;
+  const x = c.getContext('2d'); let k = 11;
+  const r = () => (k = (k * 16807) % 2147483647) / 2147483647;
+  x.fillStyle = `hsl(${base[0]} ${base[1]}% ${base[2] - spread * 1.8}%)`; x.fillRect(0, 0, c.width, c.height);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    x.fillStyle = `hsl(${base[0]} ${base[1]}% ${base[2] + (r() - .5) * spread}%)`;
+    x.fillRect(i * size + .6 + r() * .8, j * size + .6 + r() * .8, size - 1.8, size - 1.8);
+  }
+  return `url(${c.toDataURL()})`;
+}
+const root = document.documentElement.style;
+root.setProperty('--floor', mosaic([200, 12, 90], 7));
+root.setProperty('--blue-cubes', mosaic([215, 58, 36], 12));
+root.setProperty('--red-cubes', mosaic([338, 56, 31], 12));
+
+/* ---------- small pieces ---------- */
+const elTag = (e, label = e) => `<span class="el el-${e}">${icon(e)}${label}</span>`;
+const patIcon = mv => {
+  const opts = E.patternOptions(mv);
+  const on = opts ? opts[0] : { three: [0, 2, 4], maze: [1, 3], random3: [1, 3, 5] }[mv.pattern];
+  if (!on) return '<span class="pat"></span>';
+  return `<svg class="pat" viewBox="0 0 34 23" aria-hidden="true">${[3, 4, 5, 0, 1, 2].map((q, i) => `<rect x="${(i % 3) * 11 + 1}" y="${(i / 3 | 0) * 11 + 1}" width="10" height="10" class="${on.includes(q) ? 'on' : ''}"/>`).join('')}</svg>`;
+};
+const powerText = mv => (!mv.power ? 'No damage' : mv.pattern === 'three' ? `${mv.power} x 3 power` : mv.hits > 1 ? `${mv.power} x ${mv.hits} power` : `${mv.power} power`);
+const cdText = mv => (mv.cd ? `${mv.cd}-turn cooldown` : 'No cooldown');
+const moveBody = (mv, note = '') => `${patIcon(mv)}<span class="mv-main"><b>${mv.name}</b><span class="mv-sub">${elTag(mv.element)} <span>${powerText(mv)}</span></span><span class="mv-sub">${PATTERN_TEXT[mv.pattern]}${mv.melee ? ', melee' : ''}. ${note || cdText(mv)}</span></span>`;
+
+function statBlock(c) {
+  return `<dl class="stats"><div><dt>HP</dt><dd>${c.hp}</dd></div><div><dt>Defense</dt><dd>${c.def}</dd></div><div><dt>Speed</dt><dd>${c.spd}</dd></div></dl>
+  <ul class="els">${ELEMENTS.map(e => `<li>${elTag(e)}<span class="bar"><i class="bg-${e}" style="width:${c.el[e] / 1.3}%"></i></span><span class="num">${c.el[e]}</span></li>`).join('')}</ul>
+  <p class="aff">Resists ${elTag(c.resist)} and is weak to ${elTag(c.weak)}</p>
+  <p><b>${c.ability.name}.</b> ${c.ability.text}</p>`;
+}
+
+/* ---------- setup ---------- */
+const costOf = t => t.reduce((s, x) => s + CREATURES[x.id].cost, 0);
+function randomTeam() {
+  const mix = a => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(v => v[1]);
+  for (;;) {
+    const ids = mix(Object.keys(CREATURES)).slice(0, TEAM_SIZE);
+    if (costOf(ids.map(id => ({ id }))) <= COST_CAP) { const sp = mix(ALL); return ids.map((id, i) => ({ id, moves: CREATURES[id].moves.slice(0, 4), pos: i < 2 ? sp[i] : null })); }
+  }
+}
+function setupScreen() {
+  const t = G.teams[G.p], f = CREATURES[G.focus], mine = t.find(x => x.id === G.focus), cost = costOf(t);
+  const err = E.teamError(t);
+  return `<div class="setup side-${G.p}">
+  <section class="roster"><h2>${P(G.p)}, choose your team</h2>
+    <p class="hint">Pick ${TEAM_SIZE} creatures worth ${COST_CAP} points or less.</p>
+    <div class="cards">${Object.values(CREATURES).map(c => {
+      const x = t.find(y => y.id === c.id);
+      return `<button type="button" class="card ${x ? 'in' : ''} ${G.focus === c.id ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${G.focus === c.id}">${icon(c.id)}<b>${c.name}</b><span>${c.cost} points</span>${x ? `<em>${x.pos == null ? 'Reserve' : 'Starting'}</em>` : ''}</button>`;
+    }).join('')}</div></section>
+  <section class="detail"><div class="detail-head">${icon(f.id, 'big')}<div><h2>${f.name}</h2>
+      <button type="button" class="${mine ? '' : 'main'}" data-act="toggle" data-k="toggle" ${!mine && (t.length >= TEAM_SIZE || cost + f.cost > COST_CAP) ? 'disabled' : ''}>${mine ? 'Remove from team' : 'Add to team'}</button>
+      ${!mine && t.length >= TEAM_SIZE ? '<p class="hint">Your team is full. Remove a creature first.</p>' : !mine && cost + f.cost > COST_CAP ? `<p class="hint">Not enough points left (${COST_CAP - cost}).</p>` : ''}</div></div>
+    ${statBlock(f)}
+    <h3>${mine ? `Moves, ${mine.moves.length} of 4 equipped` : 'Available moves'}</h3>
+    <div class="moves">${f.moves.map((id, i) => {
+      const mv = MOVES[id], on = mine ? mine.moves.includes(id) : i < 4;
+      return `<button type="button" class="mv ${on ? 'on' : ''}" data-act="equip" data-id="${id}" data-k="e-${id}" aria-pressed="${on}" ${mine ? '' : 'disabled'}>${moveBody(mv)}<span class="mv-text">${mv.text}</span></button>`;
+    }).join('')}</div></section>
+  <section class="lineup"><h3>Your team</h3>
+    <p class="points"><b>${cost}</b> of ${COST_CAP} points used</p>
+    <ul class="slots">${[0, 1, 2, 3].map(i => t[i] ? `<li><button type="button" data-act="focus" data-id="${t[i].id}" data-k="s-${i}" class="${t[i].id === G.focus ? 'focus' : ''}">${icon(t[i].id)}<span>${CREATURES[t[i].id].name}</span></button></li>` : '<li class="empty">Open</li>').join('')}</ul>
+    <h3>Starting squares</h3>
+    <p class="hint">${mine ? `Tap a square to place ${f.name}. Tap ${f.name} to move it to reserve.` : 'Two creatures start on the grid. The other two wait in reserve.'}</p>
+    <div class="board mini"><div class="grid-side s${G.p}">${ALL.map(q => { const c = t.find(x => x.pos === q); return `<button type="button" class="sq" data-act="place" data-q="${q}" data-k="p-${q}" aria-label="${SQUARE[q]}${c ? ', ' + CREATURES[c.id].name : ''}">${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
+      <p class="rowlabel">Top row is the front</p></div>
+    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>Lock in team</button>
+    ${err ? `<p class="hint">${err}</p>` : ''}
+    <button type="button" class="wide" data-act="random" data-k="random">Fill with a random team</button></section></div>`;
+}
+
+/* ---------- board ---------- */
+const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
+const fxList = (s, c) => Object.keys(c.fx).filter(k => c.fx[k].until >= s.turn);
+
+function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = [], actor = null, sel = null, act = 'tile' } = {}) {
+  const sq = (p, q) => {
+    const c = s.creatures.find(x => x.owner === p && x.pos === q && !x.ko), t = s.tiles[p][q];
+    const mark = (p === bottom ? ownMarks : foeMarks)[q] || '';
+    const terrain = [t.fire && (t.fire.hell ? 'hell fire' : 'fire'), t.puddle && 'puddle', t.block && 'blocked'].filter(Boolean);
+    const dmg = c && damage.find(d => d.uid === c.uid);
+    return `<button type="button" class="sq ${mark.cls || ''} ${t.fire ? (t.fire.hell ? 'hell' : 'fire') : ''} ${t.puddle ? 'wet' : ''} ${t.block ? 'block' : ''} ${c && c.uid === sel ? 'sel' : ''} ${c && c.uid === actor ? 'actor' : ''}" data-act="${act}" data-p="${p}" data-q="${q}" data-k="t-${p}-${q}"
+      aria-label="${P(p)} ${SQUARE[q]}${c ? `, ${E.nameOf(c)}, ${c.hp} of ${c.max} HP` : ''}${terrain.length ? ', ' + terrain.join(', ') : ''}${mark.label ? ', ' + mark.label : ''}">
+      ${terrain.length ? `<span class="terrain">${t.fire ? icon('Fire', t.fire.hell ? 'c-hell' : 'c-Fire') : ''}${t.puddle ? icon('puddle', 'c-Water') : ''}</span>` : ''}
+      ${t.block ? icon('wall', 'wallfig') : ''}
+      ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${E.nameOf(c)}</span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
+      ${ghosts[q] && p === bottom ? `<span class="ghost">${icon(ghosts[q], 'fig')}</span>` : ''}
+      ${mark.badge ? `<span class="badge">${mark.badge}</span>` : ''}
+      ${dmg ? `<span class="dmg">-${dmg.amount}</span>` : ''}</button>`;
+  };
+  const top = 1 - bottom;
+  const strip = p => `<div class="strip"><span>${P(p)}</span>${s.creatures.filter(c => c.owner === p).map(c => `<button type="button" class="chip ${c.ko ? 'ko' : c.pos == null ? 'res' : ''}" data-act="info" data-uid="${c.uid}" data-k="i-${c.uid}" aria-label="${E.nameOf(c)} details${c.ko ? ', knocked out' : c.pos == null ? ', in reserve' : ''}">${icon(c.id)}<span>${c.ko ? 'Out' : c.hp}</span></button>`).join('')}</div>`;
+  return `<div class="board">${strip(top)}
+    <div class="grid-side s${top}" role="group" aria-label="${P(top)} grid">${[3, 4, 5, 0, 1, 2].map(q => sq(top, q)).join('')}</div>
+    <div class="grid-side s${bottom}" role="group" aria-label="${P(bottom)} grid">${ALL.map(q => sq(bottom, q)).join('')}</div>${strip(bottom)}</div>`;
+}
+
+/* ---------- planning ---------- */
+const ord = uid => (G.orders[G.p][uid] ||= { step: null, move: null });
+const cleaned = p => Object.fromEntries(Object.entries(G.orders[p]).map(([u, o]) => [u, o.switchTo ? { switchTo: o.switchTo } : { step: o.step, move: o.move ? { id: o.move.id, target: o.move.target } : null }]));
+const allyOf = c => E.active(G.state, c.owner).find(a => a !== c);
+const allyOrder = c => { const a = allyOf(c); return a ? G.orders[c.owner][a.uid] || {} : {}; };
+
+function previewLines(c, mv) {
+  if (!mv.power) return '';
+  const pow = E.powerOf(G.state, c, mv);
+  return `<ul class="pre">${E.active(G.state, 1 - c.owner).map(e => {
+    const one = E.hitDamage(G.state, c, e, mv, pow), m = E.affinityMult(G.state, e, mv.element);
+    const total = mv.pattern === 'three' ? `${one} per hit, ${one * 3} if all 3 land` : one * mv.hits;
+    return `<li>${E.nameOf(e)}: <b>${total}</b>${m > 1 ? ', weak' : m < 1 ? ', resists' : ''}</li>`;
+  }).join('')}</ul>`;
+}
+function aimHint(mv, t) {
+  if (mv.pattern === 'random3') return 'The squares are picked at random.';
+  if (['full', 'tee'].includes(mv.pattern) || (mv.pattern === 'row' && mv.melee)) return 'Always hits the same squares.';
+  if (mv.pattern === 'three') return (t?.tiles?.length || 0) < 3 ? `Tap enemy squares to aim. ${3 - (t?.tiles?.length || 0)} hits left.` : 'All 3 hits aimed. Tap again to start over.';
+  if (mv.pattern === 'maze') return ['Tap 2 open enemy squares to block.', 'Tap 1 more, or lock in with just this one.', 'Both squares chosen.'][t?.tiles?.length || 0];
+  if (mv.reposition) return !t ? 'Tap the enemy square to hit.' : t.to == null ? 'Now tap where to send the creature.' : `Sends the creature to the ${SQUARE[t.to]} square. Tap to aim again.`;
+  if (mv.pattern === 'enemy') return t ? `Targeting ${E.nameOf(E.get(G.state, t.uid))}.` : 'Tap an enemy creature.';
+  if (mv.pattern === 'copy') return 'Choose which creature to copy.';
+  if (E.patternOptions(mv)) return t ? 'Tap another square to change your aim.' : 'Tap an enemy square to aim.';
+  return '';
+}
+function planScreen() {
+  const s = G.state, p = G.p, mine = E.active(s, p);
+  if (!mine.some(c => c.uid === G.sel)) G.sel = mine[0].uid;
+  const c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && MOVES[o.move.id];
+  const ownMarks = {}, foeMarks = {}, ghosts = {};
+  for (const a of mine) { const x = G.orders[p][a.uid]; if (x?.step != null && !x.switchTo) ghosts[x.step] = a.id; if (x?.switchTo) ghosts[a.pos] = E.get(s, x.switchTo).id; }
+  const steps = o.switchTo ? [] : E.stepOptions(s, c, allyOrder(c));
+  steps.forEach(q => { if (!E.at(s, p, q)) ownMarks[q] = { cls: o.step === q ? 'stepped' : 'canstep', label: 'can step here' }; });
+  const paint = (x, cls) => {
+    const m = x?.move && MOVES[x.move.id], t = x?.move?.target;
+    if (!m || x.switchTo || !t) return;
+    if (t.uid) { const e = E.get(s, t.uid); (e.owner === p ? ownMarks : foeMarks)[e.pos] = { cls: `${cls} aim-${m.element}`, label: 'targeted' }; return; }
+    (t.tiles || []).forEach(q => { const n = m.pattern === 'three' ? t.tiles.filter(z => z === q).length : 0; foeMarks[q] = { cls: `${cls} aim-${m.element}`, badge: n ? `${n} hit${n > 1 ? 's' : ''}` : '', label: 'targeted' }; });
+    if (t.to != null) foeMarks[t.to] = { cls: 'sendto', badge: 'Send here', label: 'destination' };
+  };
+  const ally = allyOf(c);
+  if (ally) paint(G.orders[p][ally.uid], 'aim2');
+  paint(o, 'aim');
+  const summary = a => { const x = G.orders[p][a.uid] || {}; return x.switchTo ? `Switch to ${E.nameOf(E.get(s, x.switchTo))}` : [x.move && MOVES[x.move.id].name, x.step != null && 'step'].filter(Boolean).join(' and ') || 'No orders yet'; };
+  const canSwap = ally && steps.includes(ally.pos);
+  const res = E.reserve(s, p);
+  return `<div class="battle side-${p}"><div>${board(s, p, { ownMarks, foeMarks, ghosts, sel: c.uid })}</div>
+  <section class="panel"><h2>Turn ${s.turn}. ${P(p)}, give your orders</h2>
+    <div class="tabs">${mine.map(a => `<button type="button" data-act="sel" data-uid="${a.uid}" data-k="tab-${a.uid}" aria-pressed="${a.uid === c.uid}" class="${a.uid === c.uid ? 'on' : ''}">${icon(a.id)}<span><b>${E.nameOf(a)}</b><span>${summary(a)}</span></span></button>`).join('')}</div>
+    ${fxList(s, c).length ? `<p class="fxs">${fxList(s, c).map(k => `<span>${E.FX_TEXT[k].name}: ${E.FX_TEXT[k].text}</span>`).join('')}</p>` : ''}
+    <h3>Move</h3>
+    <div class="moves">${c.moves.map(id => {
+      const m = MOVES[id], left = E.cooldownLeft(s, c, id), cur = E.isCursed(s, c, id);
+      const note = cur ? 'Locked by Curse' : left ? `Ready in ${left} turn${left > 1 ? 's' : ''}` : '';
+      return `<button type="button" class="mv ${mv === m ? 'on' : ''}" data-act="move" data-id="${id}" data-k="m-${id}" aria-pressed="${mv === m}" ${note || o.switchTo ? 'disabled' : ''}>${moveBody(m, note)}</button>`;
+    }).join('')}</div>
+    ${mv && !o.switchTo ? `<div class="aimbox"><p>${mv.text}</p>${previewLines(c, mv)}<p class="do">${aimHint(mv, o.move.target)}</p>
+      ${mv.pattern === 'copy' ? `<div class="btns">${[...E.active(s, 0), ...E.active(s, 1)].filter(a => a !== c).map(a => { const af = E.affinityOf(s, a); return `<button type="button" data-act="copy" data-uid="${a.uid}" data-k="cp-${a.uid}" class="${o.move.target?.uid === a.uid ? 'on' : ''}">${P(a.owner)}'s ${E.nameOf(a)}: resists ${af.resist}, weak to ${af.weak}</button>`; }).join('')}</div>` : ''}</div>` : ''}
+    <h3>Step</h3>
+    <p class="hint">${o.switchTo ? 'A switch takes the whole turn.' : !E.canStep(s, c) ? `${E.nameOf(c)} cannot step this turn.` : o.step != null ? 'Tap the square again to cancel.' : 'Tap an outlined square on your side to step there. This is optional.'}</p>
+    ${canSwap ? `<div class="btns"><button type="button" data-act="swap" data-k="swap" class="${o.step === ally.pos ? 'on' : ''}">Swap places with ${E.nameOf(ally)}</button></div>` : ''}
+    ${res.length ? `<h3>Or switch</h3><div class="btns">${res.map(r => `<button type="button" data-act="switch" data-uid="${r.uid}" data-k="sw-${r.uid}" class="${o.switchTo === r.uid ? 'on' : ''}" ${ally && G.orders[p][ally.uid]?.switchTo === r.uid ? 'disabled' : ''}>${icon(r.id)}${E.nameOf(r)}, ${r.hp} HP</button>`).join('')}</div>` : ''}
+    ${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}
+    <button type="button" class="main wide" data-act="lock" data-k="lock">Lock in orders</button></section></div>`;
+}
+
+/* ---------- other screens ---------- */
+const passScreen = () => `<div class="pass side-${G.p}"><h2>Pass the device to ${P(G.p)}</h2><p>${G.passText}</p>
+  <button type="button" class="main" data-act="go" data-k="go">I'm ${P(G.p)}</button>
+  <label><input type="checkbox" data-act="skip" ${skipPass ? 'checked' : ''}> Skip these screens (for testing alone)</label></div>`;
+
+function playScreen() {
+  const i = G.at, e = G.events[i], last = i >= G.events.length - 1;
+  const marks = e?.tiles ? Object.fromEntries(e.tiles.map(q => [q, { cls: `lit lit-${e.kind} ${e.element ? 'aim-' + e.element : ''}` }])) : {};
+  const bottom = 0, v = e ? e.view : G.before;
+  return `<div class="battle"><div>${board(v, bottom, { ownMarks: e?.side === bottom ? marks : {}, foeMarks: e?.side === 1 - bottom ? marks : {}, damage: e?.damage || [], actor: e?.actor, act: 'peek' })}</div>
+  <section class="panel"><h2>${G.playTitle}</h2>
+    <p class="now">${e ? e.text : 'Both players held their ground.'}</p>
+    <div class="btns">${last ? `<button type="button" class="main" data-act="done" data-k="adv">${G.state.phase === 'over' ? 'See the result' : 'Continue'}</button>` : `<button type="button" class="main" data-act="next" data-k="adv">Next</button><button type="button" data-act="auto" data-k="auto">${timer ? 'Pause' : 'Play'}</button><button type="button" data-act="end" data-k="end">Skip to end</button>`}</div>
+    <ol class="log">${G.events.slice(0, i + 1).map((x, n) => `<li class="${n === i ? 'cur' : ''}">${x.text}</li>`).join('')}</ol></section></div>`;
+}
+function replaceScreen() {
+  const s = G.state, p = G.p, need = s.pending[p], picks = G.picks[p];
+  return `<div class="battle side-${p}"><div>${board(s, p, { act: 'peek' })}</div><section class="panel"><h2>${P(p)}, send in ${need.length > 1 ? 'two creatures' : 'a creature'}</h2>
+  <p class="hint">${need.length > picks.length ? `Choose who takes the ${SQUARE[need[picks.length]]} square.` : 'Ready to go.'}</p>
+  <div class="btns">${E.reserve(s, p).map(r => `<button type="button" data-act="pickin" data-uid="${r.uid}" data-k="r-${r.uid}" class="${picks.includes(r.uid) ? 'on' : ''}">${icon(r.id)}${E.nameOf(r)}, ${r.hp} HP</button>`).join('')}</div>
+  <button type="button" class="main wide" data-act="sendin" data-k="sendin" ${picks.length === need.length ? '' : 'disabled'}>Send in</button></section></div>`;
+}
+function overScreen() {
+  const s = G.state, w = s.winner;
+  return `<div class="battle ${w === 'draw' ? '' : 'side-' + w}"><div>${board(s, w === 1 ? 1 : 0, { act: 'peek' })}</div><section class="panel"><h2>${w === 'draw' ? 'It ends in a draw' : `${P(w)} wins`}</h2>
+  <p>The battle lasted ${s.turn} turn${s.turn > 1 ? 's' : ''}.</p>
+  <div class="btns"><button type="button" class="main" data-act="rematch" data-k="rematch">Rematch with the same teams</button><button type="button" data-act="restart" data-k="new">Choose new teams</button></div>
+  <h3>Battle log</h3><ol class="log full">${G.log.map(x => x.turn ? `<li class="turn">Turn ${x.turn}</li>` : `<li>${x.text}</li>`).join('')}</ol></section></div>`;
+}
+
+/* ---------- dialogs ---------- */
+function openDialog(html) { dlg.innerHTML = `<button type="button" class="quiet close" data-act="close">Close</button>${html}`; dlg.showModal(); dlg.scrollTop = 0; }
+function infoDialog(uid) {
+  const s = G.screen === 'play' && G.events[G.at] ? { ...G.state, ...G.events[G.at].view } : G.state;
+  const c = E.get(s, uid), d = CREATURES[c.id];
+  const viewer = ['plan', 'replace'].includes(G.screen) ? G.p : null, own = viewer === c.owner;
+  const list = own ? c.moves : d.moves, a = E.affinityOf(s, c);
+  openDialog(`<div class="detail-head">${icon(c.id, 'big')}<div><h2>${d.name}</h2><p>${P(c.owner)}. ${c.ko ? 'Knocked out' : `${c.hp} of ${c.max} HP`}</p></div></div>
+    ${fxList(s, c).length ? `<h3>Current effects</h3><ul>${fxList(s, c).map(k => { const f = c.fx[k], n = f.until - s.turn + 1; return `<li><b>${E.FX_TEXT[k].name}.</b> ${E.FX_TEXT[k].text}${k === 'curse' ? ` (${MOVES[f.move].name})` : ''}. ${n} turn${n > 1 ? 's' : ''} left.</li>`; }).join('')}</ul>` : ''}
+    <p>Speed now ${E.speedOf(s, c)}. Defense now ${E.defenseOf(s, c)}.${c.id === 'dragon' ? ` Hoard bonus ${c.hoard * 10}%.` : ''}${a.resist !== d.resist || a.weak !== d.weak ? ` Camouflage: resists ${a.resist}, weak to ${a.weak}.` : ''}</p>
+    ${statBlock(d)}
+    <h3>${own ? 'Equipped moves' : 'Possible moves'}</h3>${own ? '' : '<p class="hint">You learn which 4 are equipped as they get used.</p>'}
+    <div class="moves">${list.map(id => `<div class="mv ${!own && c.used.includes(id) ? 'on' : ''}">${moveBody(MOVES[id], !own && c.used.includes(id) ? `Seen. ${cdText(MOVES[id])}` : '')}<span class="mv-text">${MOVES[id].text}</span></div>`).join('')}</div>`);
+}
+const rulesDialog = () => openDialog(`<h2>How to play</h2>
+  <p>Each player brings 4 creatures: 2 on the grid and 2 in reserve. Knock out all 4 enemies to win.</p>
+  <h3>Each turn</h3><p>Both players give orders in secret. Each creature can step one square and use one move, or it can switch with a reserve.</p>
+  <ol><li>Switches happen first. The reserve arrives on the same square.</li><li>Moves marked "Goes first" happen next.</li><li>Creatures step.</li><li>All other moves happen, fastest creature first.</li><li>Burns and burning squares deal damage.</li></ol>
+  <h3>Aiming</h3><p>Attacks hit squares, not creatures. If nobody is standing there when the move lands, it misses.</p>
+  <p>Melee moves hit the enemy front row. They reach the back row only when the front row is empty.</p>
+  <h3>Damage</h3><p>Damage is the move's power times the user's stat for that element, divided by the target's Defense. Weak targets take ${RULES.weak}x and resistant targets take ${RULES.resist}x.</p>
+  <h3>Squares and effects</h3><ul><li><b>Burning square:</b> ${RULES.fireSquare} damage at the end of the turn.</li><li><b>Puddle:</b> puts out normal fire. Water moves do 25% more damage to a creature in it.</li><li><b>Blocked square:</b> creatures cannot move onto it unless they are Ascended.</li>
+  <li><b>Burn:</b> ${RULES.burn} damage at the end of each turn.</li><li><b>Blind:</b> for the next 2 turns, moves used get +1 cooldown.</li></ul>
+  <p>Switching out clears every effect on a creature. Cooldowns keep running.</p>`);
+
+/* ---------- flow ---------- */
+function render() {
+  const key = document.activeElement?.dataset?.k;
+  app.innerHTML = { setup: setupScreen, pass: passScreen, plan: planScreen, play: playScreen, replace: replaceScreen, over: overScreen }[G.screen]();
+  $('#restart').hidden = !G.state;
+  if (key) document.querySelector(`[data-k="${key}"]`)?.focus({ preventScroll: true });
+}
+function go(screen, extra = {}) { Object.assign(G, { screen, msg: '' }, extra); render(); window.scrollTo(0, 0); }
+function pass(p, screen, passText) { if (skipPass) go(screen, { p }); else go('pass', { p, after: screen, passText }); }
+function startBattle() {
+  G.state = E.createBattle(G.teams); G.log = [];
+  newPlan();
+}
+function newPlan() { G.orders = [{}, {}]; G.sel = null; pass(0, 'plan', 'Your orders stay hidden until both players lock in.'); }
+function newReplace() {
+  G.picks = [[], []];
+  const p = G.state.pending[0].length ? 0 : 1;
+  pass(p, 'replace', 'One of your creatures was knocked out.');
+}
+function play(title, before, out) {
+  G.state = out.state; G.log.push({ turn: before.turn }, ...out.events.map(e => ({ text: e.text })));
+  if (before.phase === 'replace') G.log.splice(G.log.length - out.events.length - 1, 1);
+  G.events = out.events; G.at = 0; G.before = before; G.playTitle = title;
+  startTimer(); go('play'); announce();
+}
+const announce = () => { $('#live').textContent = G.events[G.at]?.text || ''; };
+function startTimer() { stopTimer(); timer = setInterval(() => { if (dlg.open) return; advance(); }, 1900); }
+function stopTimer() { clearInterval(timer); timer = null; }
+function advance() { if (G.at < G.events.length - 1) { G.at++; if (G.at === G.events.length - 1) stopTimer(); render(); announce(); } else stopTimer(); }
+
+function aimAt(q) {
+  const s = G.state, c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && !o.switchTo && MOVES[o.move.id];
+  if (!mv) { const e = E.at(s, 1 - G.p, q); if (e) infoDialog(e.uid); return; }
+  const t = o.move.target, foe = E.at(s, 1 - G.p, q);
+  if (mv.pattern === 'enemy') { if (foe) o.move.target = { uid: foe.uid }; return; }
+  if (mv.pattern === 'three') { o.move.target = { tiles: t?.tiles && t.tiles.length < 3 ? [...t.tiles, q] : [q] }; return; }
+  if (mv.pattern === 'maze') {
+    const cur = t?.tiles || [];
+    if (cur.includes(q)) { const left = cur.filter(x => x !== q); o.move.target = left.length ? { tiles: left } : null; }
+    else if (!E.canBlock(s, 1 - G.p, q, cur.length < 2 ? cur : [])) G.msg = foe ? 'Maze needs an open square.' : 'Blocking that square would leave an enemy no way out.';
+    else o.move.target = { tiles: cur.length < 2 ? [...cur, q] : [q] };
+    return;
+  }
+  const opts = E.patternOptions(mv);
+  if (!opts) return;
+  if (mv.reposition && t && t.to == null && q !== t.tiles[0]) { t.to = q; return; }
+  let hits = opts.filter(x => x.includes(q));
+  if (!hits.length && mv.melee) hits = opts.filter(x => x.includes(q - 3));     // tapping the back row aims the same lane
+  if (!hits.length) return;
+  const i = hits.findIndex(x => x.join() === t?.tiles?.join());
+  o.move.target = { tiles: hits[(i + 1) % hits.length] };
+}
+
+const actions = {
+  focus: d => { G.focus = d.id; },
+  toggle() {
+    const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus);
+    if (i >= 0) t.splice(i, 1);
+    else {
+      const placed = t.filter(x => x.pos != null).map(x => x.pos);
+      t.push({ id: G.focus, moves: CREATURES[G.focus].moves.slice(0, 4), pos: placed.length < 2 ? [0, 2, 1].find(q => !placed.includes(q)) : null });
+    }
+  },
+  equip(d) {
+    const x = G.teams[G.p].find(y => y.id === G.focus); if (!x) return;
+    if (x.moves.includes(d.id)) x.moves = x.moves.filter(m => m !== d.id);
+    else if (x.moves.length < 4) x.moves.push(d.id);
+    else $('#live').textContent = 'Remove a move first. Four are already equipped.';
+  },
+  place(d) {
+    const q = +d.q, t = G.teams[G.p], here = t.find(x => x.pos === q), f = t.find(x => x.id === G.focus);
+    if (!f) { if (here) G.focus = here.id; return; }
+    if (here === f) { f.pos = null; return; }
+    const old = f.pos;
+    if (here) here.pos = old;
+    else if (old == null && t.filter(x => x.pos != null).length >= 2) t.filter(x => x.pos != null).at(-1).pos = null;
+    f.pos = q;
+  },
+  random() { G.teams[G.p] = randomTeam(); G.focus = G.teams[G.p][0].id; },
+  ready() {
+    if (E.teamError(G.teams[G.p])) return;
+    if (G.p === 0) { G.focus = 'dragon'; pass(1, 'setup', 'Your opponent has locked in a team. Now pick yours.'); } else startBattle();
+    return true;
+  },
+  go() { go(G.after); return true; },
+  sel: d => { G.sel = d.uid; },
+  tile(d) {
+    G.msg = '';
+    const p = +d.p, q = +d.q;
+    if (p !== G.p) return aimAt(q);
+    const here = E.at(G.state, p, q);
+    if (here) { G.sel = here.uid; return; }
+    const c = E.get(G.state, G.sel), o = ord(c.uid);
+    if (o.switchTo) return;
+    if (o.step === q) o.step = null;
+    else if (E.stepOptions(G.state, c, allyOrder(c)).includes(q)) o.step = q;
+  },
+  peek(d) { const s = G.screen === 'play' && G.events[G.at] ? G.events[G.at].view : G.state; const c = s.creatures.find(x => x.owner === +d.p && x.pos === +d.q && !x.ko); if (c) infoDialog(c.uid); return true; },
+  move(d) {
+    const o = ord(G.sel); G.msg = '';
+    if (o.move?.id === d.id) { o.move = null; return; }
+    const opts = E.patternOptions(MOVES[d.id]);
+    o.move = { id: d.id, target: opts?.length === 1 ? { tiles: opts[0] } : null };
+    // On a phone the grid is above the moves, so bring it back into view to aim
+    if (E.needsTarget(MOVES[d.id]) && MOVES[d.id].pattern !== 'copy' && innerWidth <= 760) requestAnimationFrame(() => $('.board').scrollIntoView({ block: 'start' }));
+  },
+  copy: d => { ord(G.sel).move.target = { uid: d.uid }; },
+  swap() { const c = E.get(G.state, G.sel), o = ord(c.uid), q = allyOf(c).pos; o.step = o.step === q ? null : q; },
+  switch(d) { const o = ord(G.sel); o.switchTo = o.switchTo === d.uid ? null : d.uid; if (o.switchTo) { o.step = null; o.move = null; } },
+  lock() {
+    const err = E.ordersError(G.state, G.p, cleaned(G.p));
+    if (err) { G.msg = err; return; }
+    const idle = E.active(G.state, G.p).filter(c => { const o = G.orders[G.p][c.uid]; return !o?.switchTo && !o?.move && c.moves.some(id => E.canUse(G.state, c, id)); });
+    if (idle.length && G.warned !== `${G.p}-${G.state.turn}`) { G.warned = `${G.p}-${G.state.turn}`; G.msg = `${idle.map(E.nameOf).join(' and ')} ${idle.length > 1 ? 'have' : 'has'} no move. Lock in again to go ahead anyway.`; return; }
+    if (G.p === 0) { G.sel = null; pass(1, 'plan', 'Your orders stay hidden until both players lock in.'); return true; }
+    const before = G.state;
+    play(`Turn ${before.turn}`, before, E.resolveTurn(before, [cleaned(0), cleaned(1)]));
+    return true;
+  },
+  next() { stopTimer(); advance(); return true; },
+  auto() { timer ? stopTimer() : startTimer(); },
+  end() { stopTimer(); G.at = G.events.length - 1; },
+  done() { const ph = G.state.phase; if (ph === 'over') go('over'); else if (ph === 'replace') newReplace(); else newPlan(); return true; },
+  pickin(d) { const a = G.picks[G.p], n = G.state.pending[G.p].length; if (a.includes(d.uid)) a.splice(a.indexOf(d.uid), 1); else if (n === 1) G.picks[G.p] = [d.uid]; else if (a.length < n) a.push(d.uid); },
+  sendin() {
+    if (G.p === 0 && G.state.pending[1].length) { pass(1, 'replace', 'One of your creatures was knocked out.'); return true; }
+    const before = G.state; play('Reinforcements', before, E.resolveReplacements(before, G.picks)); return true;
+  },
+  rematch() { startBattle(); return true; },
+  restart() { stopTimer(); G = fresh(); go('setup'); return true; },
+  info(d) { infoDialog(d.uid); return true; },
+  rules() { rulesDialog(); return true; },
+  close() { dlg.close(); return true; },
+};
+document.addEventListener('click', e => {
+  if (e.target === dlg) return dlg.close();
+  const b = e.target.closest('button[data-act]');
+  if (b && !b.disabled && actions[b.dataset.act](b.dataset) !== true) render();
+});
+document.addEventListener('change', e => { if (e.target.dataset.act === 'skip') { skipPass = e.target.checked; store.set('skipPass', skipPass); } });
+render();
