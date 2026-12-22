@@ -4,7 +4,8 @@ import { CREATURES, MOVES, COST_CAP, TEAM_SIZE, RULES } from './data.js';
 import * as E from './engine.js';
 
 const pick = (r, a) => a[Math.floor(r() * a.length)];
-const BASE = { ascend: 14, reverseScale: 24, wingGust: 18, submerge: 30, downpour: 14, camouflage: 14, healingGlow: 20, maze: 26, curse: 24, petrify: 18 };
+const BASE = { ascend: 14, reverseScale: 24, wingGust: 18, submerge: 30, downpour: 14, camouflage: 14, healingGlow: 20, maze: 26, curse: 24, petrify: 18,
+  harden: 24, snowShield: 14, ignition: 26, snowFall: 26, darkAura: 28, multiply: 34 };
 
 function guesses(s, e) {
   const opts = E.stepOptions(s, e);
@@ -15,10 +16,13 @@ function squareScore(s, c, mv, tiles) {
   let v = 0;
   for (const e of foes) for (const g of guesses(s, e)) {
     const t = mv.melee && !foes.some(x => E.rowOf(x.pos) === 0) ? tiles.map(p => p + 3) : tiles;
-    const n = t.filter(p => p === g.pos).length * mv.hits;
+    const n = t.filter(p => p === g.pos).length * mv.hits * (e.twin != null ? 0.5 : 1);
     if (n) v += g.w * Math.min(e.hp, n * E.hitDamage(s, c, { ...e, pos: g.pos }, mv, E.powerOf(s, c, mv))) * (e.hp < 80 ? 1.3 : 1);
   }
-  if (mv.ignite || mv.burn) v += 8;
+  for (const e of foes) if (e.twin != null) v += tiles.filter(p => p === e.twin).length * mv.hits * 0.5 * E.hitDamage(s, c, { ...e, pos: e.twin }, mv, E.powerOf(s, c, mv));
+  if (E.has(s, c, 'charmed')) v *= foes.length > 1 ? 0.6 : 0.2;
+  if (mv.ignite || mv.burn || mv.shock) v += 8;
+  if (mv.charm) v += 14;
   if (mv.blind || mv.screech || mv.clamp) v += 8;
   return v;
 }
@@ -29,7 +33,7 @@ function danger(s, c, pos) {
   const here = { ...c, pos };
   let v = 0;
   for (const e of E.active(s, 1 - c.owner)) {
-    const pool = (e.used.length === 4 ? e.used : CREATURES[e.id].moves).filter(id => MOVES[id].power && !E.cooldownLeft(s, e, id) && !E.isCursed(s, e, id));
+    const pool = (e.used.length === 4 ? e.used : CREATURES[e.id].moves).filter(id => MOVES[id].power && !E.cooldownLeft(s, e, id) && !E.isCursed(s, e, id) && (!MOVES[id].charge || E.chargeReady(s, e)));
     const est = pool.map(id => {
       const mv = MOVES[id];
       if (mv.melee && E.rowOf(pos) === 1 && frontHeld) return 0;
@@ -41,6 +45,8 @@ function danger(s, c, pos) {
     if (e.id === 'medusa' && E.laneOf(e.pos) === E.laneOf(pos) && c.gaze) v += 15;
   }
   if (E.tileOn(s, c.owner, pos, 'fire') && !E.has(s, c, 'ascend')) v += RULES.fireSquare;
+  if (E.tileOn(s, c.owner, pos, 'ice') && c.id !== 'yeti' && !E.has(s, c, 'ascend')) v += RULES.frostbite * 1.5;
+  if (E.tileOn(s, c.owner, pos, 'ice') && c.id === 'yeti') v -= 10;
   if (c.id === 'dragon' && pos !== c.pos) v += 6 * c.hoard + 4;
   return v;
 }
@@ -76,13 +82,14 @@ export function botOrders(s, p, r = Math.random) {
     const o = { step: spots[0][1] === c.pos ? null : spots[0][1], move: null };
     // A later order must not break an earlier one
     if (ally && orders[ally.uid]?.step === c.pos && o.step == null && !E.canStep(s, c)) delete orders[ally.uid].step;
-    let best = -1;
+    let best = -1, others = [];
     for (const id of c.moves.filter(id => E.canUse(s, c, id))) {
       const mv = MOVES[id], opts = E.patternOptions(mv, s);
       let cands = [];
-      if (opts) cands = opts.map(tiles => ({ target: { tiles, ...(mv.reposition ? { to: pick(r, E.openSquares(s).filter(q => q !== tiles[0])) } : {}) }, v: squareScore(s, c, mv, tiles) }));
+      if (mv.charge && !E.chargeReady(s, c)) cands = [{ target: null, v: 48 }];
+      else if (opts) cands = opts.map(tiles => ({ target: { tiles, ...(mv.reposition ? { to: pick(r, E.openSquares(s).filter(q => q !== tiles[0])) } : {}) }, v: squareScore(s, c, mv, tiles) }));
       else if (mv.pattern === 'random3') cands = [{ target: null, v: squareScore(s, c, mv, E.openSquares(s)) / 2 }];
-      else if (mv.pattern === 'three') for (const q of E.openSquares(s)) cands.push({ target: { tiles: [q, q, q] }, v: squareScore(s, c, mv, [q, q, q]) });
+      else if (mv.pattern === 'three') for (const q of E.openSquares(s)) { const tiles = Array(E.shotsOf(mv)).fill(q); cands.push({ target: { tiles }, v: squareScore(s, c, mv, tiles) }); }
       else {
         let target = null;
         if (mv.pattern === 'enemy') target = { uid: pick(r, foes).uid };
@@ -90,10 +97,17 @@ export function botOrders(s, p, r = Math.random) {
         if (mv.pattern === 'maze') { const a = pick(r, E.openSquares(s)); target = { tiles: [a, pick(r, E.openSquares(s).filter(q => q !== a))] }; }
         let v = BASE[id];
         if (id === 'healingGlow') v = E.active(s, p).reduce((x, a) => x + Math.min(65, a.max - a.hp), 0) * 0.7;
+        const near = ally && E.neighbors(c.pos).includes(ally.pos);
+        if (id === 'newHead') v = Math.min(50, c.max - c.hp) * 0.9;
+        if (id === 'electrify') v = near ? 34 : 0;
+        if (id === 'enhance') v = near ? 34 : 18;
+        if (id === 'multiply' && c.twin != null) v = 0;
+        if (['wingGust', 'enhance', 'electrify'].includes(id) && E.has(s, c, id === 'wingGust' ? 'gust' : 'might')) v *= 0.3;
         cands = [{ target, v }];
       }
-      for (const k of cands) { const v = k.v * (0.75 + r() * 0.5); if (v > best) { best = v; o.move = { id, target: k.target }; } }
+      for (const k of cands) { const v = k.v * (0.75 + r() * 0.5); if (v > best) { best = v; o.move = { id, target: k.target }; others = cands; } }
     }
+    if (c.twin != null && o.move && MOVES[o.move.id].power) o.move.target2 = others.map(k => [k.v * (0.6 + r() * 0.8), k.target]).sort((a, b) => b[0] - a[0])[0][1];
     orders[c.uid] = o;
   }
   // Drop any step that turned out illegal once both orders were known

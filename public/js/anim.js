@@ -16,6 +16,11 @@ const SHAPE = {
   blob: c => `<svg viewBox="0 0 100 100"><path fill="${c}" d="M50 8C68 2 78 22 90 34 104 52 88 62 86 78 80 98 60 88 46 94 24 100 18 82 10 68-2 48 14 40 18 26 24 8 38 14 50 8Z"/></svg>`,
   vortex: c => `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="${c}"/><path fill="none" stroke="#17212b" stroke-width="7" d="M50 50C54 42 66 48 62 60 56 74 34 68 34 50 34 28 64 20 78 40 90 64 66 88 42 84"/></svg>`,
   stone: () => `<svg viewBox="0 0 100 100"><path fill="#8b979d" stroke="#17212b" stroke-width="3" d="M12 92L6 56 24 20 56 8 88 26 95 64 84 93Z"/><path fill="none" stroke="#17212b" stroke-width="3" d="M24 20L44 46 34 92M44 46L88 26"/></svg>`,
+  bolt: () => `<svg viewBox="0 0 100 100"><path fill="#ffe25a" stroke="#17212b" stroke-width="4" stroke-linejoin="round" d="M56 2L18 56H44L32 98 82 38H54L70 2Z"/></svg>`,
+  shard: () => `<svg viewBox="0 0 100 100"><path fill="#bfe8f7" stroke="#1c4f6b" stroke-width="4" stroke-linejoin="round" d="M50 3L72 60 50 97 28 60Z"/><path fill="none" stroke="#1c4f6b" stroke-width="3" d="M50 3V97M28 60L50 48 72 60"/></svg>`,
+  snowball: () => `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="#fff" stroke="#4b7f99" stroke-width="5"/><path fill="none" stroke="#a9cfdf" stroke-width="6" stroke-linecap="round" d="M26 62C38 78 62 78 74 60"/></svg>`,
+  steam: () => `<svg viewBox="0 0 100 100"><path fill="#eaf4f8" stroke="#6f9db3" stroke-width="4" d="M26 82C6 82 4 58 22 54 16 32 42 20 54 34 68 20 90 32 84 52 102 58 96 82 76 82Z"/></svg>`,
+  heart: () => `<svg viewBox="0 0 100 100"><path fill="#d6407a" stroke="#fff" stroke-width="4" d="M50 90L14 52C-2 32 16 8 36 14 44 17 48 23 50 28 52 23 56 17 64 14 84 8 102 32 86 52Z"/></svg>`,
   plus: c => `<svg viewBox="0 0 100 100"><path fill="${c}" stroke="#fff" stroke-width="5" d="M36 6H64V36H94V64H64V94H36V64H6V36H36Z"/></svg>`,
   shield: c => `<svg viewBox="0 0 100 100"><path fill="${c}55" stroke="${c}" stroke-width="7" d="M50 5L90 18V50C90 74 70 90 50 96 30 90 10 74 10 50V18Z"/></svg>`,
 };
@@ -168,7 +173,40 @@ const MOVE = {
     await S.run(tk, [{ transform: `translate(0, ${(h.y - n.y) * .1}px)` }, go(n, 'scale(1.12)'), go(f, 'scale(1.12)')], 400, { easing: 'ease-in' });
     await S.wait(150); await S.run(tk, [go(f), go(h)], 340, { easing: 'ease-in-out' }); tk.drop();
   },
+  steamLance: async (S, a, foe, t) => { const c = S.at(foe, t[0]); for (let i = 0; i < 3; i++) { await S.shoot(a.c, c, SHAPE.steam(), a.c.h * .5, 210, { grow: 1.5 }); S.burst(foe, t, COLOR.Water, .6); } await S.wait(200); },
+  breachAttack: async (S, a, foe, t) => {
+    const tk = S.lift(a.p, a.q), m = S.mid(foe, t), h = tk.home, dx = m.x - h.x, dy = m.y - h.y;
+    await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: `translateY(${h.h * .35}px) scale(.8, .4)`, opacity: 0 }], 300, { easing: 'ease-in' });
+    S.fall(foe, t, icon('Water'), h.h * .3, { each: 5, ms: 420, gap: 18 });
+    await S.run(tk, [{ transform: `translate(${dx}px, ${dy + h.h * .4}px) scale(.8, .4)`, opacity: 0 }, { transform: `translate(${dx}px, ${dy - h.h * .25}px) scale(1.3)`, opacity: 1, offset: .6 }, { transform: `translate(${dx}px, ${dy}px) scale(1.15)`, opacity: 1 }], 380);
+    await S.burst(foe, t, COLOR.Water, 1.05);
+    await S.run(tk, [{ transform: `translate(${dx}px, ${dy}px)`, opacity: 1 }, { transform: 'none', opacity: 1 }], 320, { easing: 'ease-in-out' }); tk.drop();
+  },
+  energyFeathers: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 280); await Promise.all([S.fall(foe, t, SHAPE.feather('#ffe25a'), a.c.h * .36, { each: 2, ms: 620, gap: 40, spin: 90 }), ...t.map((q, i) => S.pop(foe, q, SHAPE.bolt(), GROW, 260, .5, { delay: 420 + i * 60 }))]); },
+  electroBlast: async (S, a, foe, t) => { const near = S.at(foe, Math.min(...t)), far = S.at(foe, Math.max(...t)); await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 260, .7); t.forEach((q, i) => S.wait(170 + i * 90).then(() => S.pop(foe, q, SHAPE.bolt(), GROW, 380, .8))); await S.line([a.c, near, far], '#ffe25a', 13, { ms: 200, hold: 260, wobble: .06 }); },
+  slam: (S, a, foe, t) => S.leap([a.p, a.q], S.mid(foe, t), () => S.burst(foe, t, COLOR.Earth, .85)),
+  tackle: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { await S.burst(foe, t, COLOR.Earth, .9); await Promise.all(t.map(q => S.pop(foe, q, SHAPE.ring(COLOR.Earth), [{ transform: 'scale(1.5)', opacity: 0 }, { transform: 'scale(.75)', opacity: 1, offset: .5 }, { transform: 'scale(.75)', opacity: 0 }], 420))); }),
+  rasEmpowerment: async (S, a, foe, t, ev) => {
+    const sun = [{ transform: 'scale(.2) rotate(0)', opacity: 0 }, { transform: 'scale(1.25) rotate(120deg)', opacity: 1, offset: .7 }, { transform: 'scale(1.4) rotate(160deg)', opacity: 0 }];
+    if (ev.kind === 'buff') return S.pop(a.p, a.q, icon('Light'), sun, 900, 1);
+    await S.pop(a.p, a.q, icon('Light'), sun, 420, 1);
+    await Promise.all([...t].sort().map(q => { S.wait(200).then(() => S.pop(foe, q, '<div class="flash"></div>', [{ opacity: 0, transform: 'scale(.5)' }, { opacity: 1, transform: 'scale(1.7)', offset: .3 }, { opacity: 0, transform: 'scale(2)' }], 620)); return S.line([a.c, S.at(foe, q)], '#fff2b8', 24, { ms: 200, hold: 380, edge: '#e2ac2b' }); }));
+  },
+  iceShards: async (S, a, foe, t) => { await Promise.all([0, 1, 2, 3, 4, 5].map(i => { const c = S.at(foe, t[i % t.length]); return S.shoot(a.c, { x: c.x + (i % 3 - 1) * c.w * .2, y: c.y }, SHAPE.shard(), a.c.h * .42, 340, { delay: i * 55, face: true }); })); await S.burst(foe, t, '#8fd0e8', .8); },
+  snowballFight: async (S, a, foe, t) => { await Promise.all(t.map((q, i) => S.shoot(a.c, S.at(foe, q), SHAPE.snowball(), a.c.h * .34, 380, { arc: a.c.h * .5, delay: i * 170 }).then(() => S.burst(foe, [q], '#dff1f8', .7)))); },
+  rockThrow: async (S, a, foe, t) => { await S.shoot(a.c, S.at(foe, t[0]), `<span class="c-rock">${raw('rock', '')}</span>`, a.c.h * .6, 520, { arc: a.c.h * .8, spin: 400 }); await S.burst(foe, t, COLOR.Earth, 1.05); },
+  fireTails: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { t.forEach(q => S.pop(foe, q, icon('Fire'), GROW, 620)); await slashes(S, foe, t, COLOR.Fire, 3)(); }, { spin: 20 }),
+  charm: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, i) => [0, 1, 2].map(k => { const c = S.at(foe, q); return S.shoot(a.c, { x: c.x + (k - 1) * c.w * .22, y: c.y }, SHAPE.heart(), a.c.h * .32, 620, { arc: a.c.h * (.2 + k * .15), delay: (i * 3 + k) * 70 }); }))); await Promise.all(t.map(q => S.pop(foe, q, SHAPE.heart(), GROW, 420, .8))); },
   /* Support moves */
+  darkAura: async (S, a, foe, t, ev) => { await S.pop(a.p, a.q, SHAPE.blob(COLOR.Dark), [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1.4) rotate(40deg)', opacity: .85, offset: .5 }, { transform: 'scale(1.8) rotate(80deg)', opacity: 0 }], 620, 1); await Promise.all(uniq(ev.tiles).map(q => S.shoot(a.c, S.at(ev.side, q), SHAPE.ring(COLOR.Dark), a.c.h * .4, 380, { grow: 2 }))); },
+  newHead: async (S, a, foe, t, ev) => { const tk = S.lift(a.p, a.q); S.pop(a.p, a.q, '<div class="flash"></div>', [{ opacity: 0 }, { opacity: .8, offset: .4 }, { opacity: 0 }], 800, 1.1); await S.run(tk, [{ transform: 'none' }, { transform: 'scale(.88, 1.12)', offset: .35 }, { transform: 'scale(1.2)', offset: .7 }, { transform: 'none' }], 760); tk.drop(); },
+  electrify: async (S, a, foe, t, ev) => { await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 400, 1); if (ev.kind !== 'miss') await Promise.all(ev.tiles.map(q => S.line([a.c, S.at(a.p, q)], '#ffe25a', 8, { ms: 200, hold: 120, wobble: .25 }).then(() => S.pop(a.p, q, SHAPE.bolt(), GROW, 420, .9)))); },
+  enhance: async (S, a, foe, t, ev) => { await Promise.all(ev.tiles.map(async q => { const c = S.at(a.p, q); await Promise.all([0, 1, 2].map(i => { const d = S.put(`<span class="c-notes">${raw('notes', '')}</span>`, c.x + (i - 1) * c.w * .24, c.y + c.h * .2, c.h * .36); d.style.opacity = 0; return S.run(d, [{ transform: 'none', opacity: 0 }, { transform: `translate(${(i - 1) * 6}px, ${-c.h * .3}px) rotate(${(i - 1) * 14}deg)`, opacity: 1, offset: .5 }, { transform: `translateY(${-c.h * .6}px)`, opacity: 0 }], 820, { delay: i * 130 }).then(() => d.remove()); })); })); },
+  harden: (S, a) => S.pop(a.p, a.q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .85, offset: .45 }, { transform: 'none', opacity: .85, offset: .75 }, { transform: 'scale(1.1)', opacity: 0 }], 780, 1.05),
+  ignition: async (S, a, foe, t, ev) => { await S.pop(a.p, a.q, icon('Fire'), GROW, 320, .8); await Promise.all(uniq(ev.tiles).map((q, i) => S.shoot(a.c, S.at(foe, q), icon('Fire'), a.c.h * .4, 420, { arc: a.c.h * .5, delay: i * 120, grow: 1.6 }))); },
+  snowFall: async (S, a, foe, t, ev) => { const flake = `<span class="c-ice">${raw('ice', '')}</span>`; await Promise.all([S.fall(a.p, [a.q], flake, a.c.h * .24, { each: 4, ms: 760, gap: 60, spin: 180 }), S.fall(foe, uniq(ev.tiles), flake, a.c.h * .24, { each: 4, ms: 760, gap: 40, spin: 180 })]); },
+  snowShield: async (S, a) => { S.fall(a.p, [a.q], `<span class="c-ice">${raw('ice', '')}</span>`, a.c.h * .2, { each: 4, ms: 620, gap: 50 }); await S.pop(a.p, a.q, SHAPE.shield('#4ba3c7'), [{ transform: 'scale(1.7)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .4 }, { transform: 'scale(1.05)', opacity: 1, offset: .75 }, { transform: 'scale(1.15)', opacity: 0 }], 800, 1); },
+  multiply: async (S, a, foe, t, ev) => { if (ev.kind === 'miss') return; const to = S.at(a.p, ev.tiles[1]), d = S.lift(a.p, a.q), b = S.box(a.p, a.q), e = S.put(d.innerHTML, b.x, b.y, b.w, b.h, 'token'); await Promise.all([S.run(d, [{ transform: 'none' }, { transform: 'scale(1.25, .9)', offset: .3 }, { transform: 'none' }], 620), S.run(e, [{ transform: 'none' }, { transform: 'scale(1.25, .9)', offset: .3 }, { transform: `translate(${to.x - d.home.x}px, ${to.y - d.home.y}px)` }], 620, { easing: 'ease-in-out' })]); d.drop(); },
   ascend: async (S, a) => { const tk = S.lift(a.p, a.q), h = tk.home.h; S.pop(a.p, a.q, icon('Sky'), GROW, 620, 1); await S.run(tk, [{ transform: 'none' }, { transform: `translateY(${h * .08}px) scale(1.06, .9)`, offset: .25 }, { transform: `translateY(${-h * .35}px) scale(1.15)`, offset: .75 }, { transform: `translateY(${-h * .1}px)` }], 760); tk.drop(); },
   reverseScale: (S, a) => S.pop(a.p, a.q, SHAPE.shield(COLOR.Earth), [{ transform: 'scale(1.7)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .4 }, { transform: 'scale(1.05)', opacity: 1, offset: .75 }, { transform: 'scale(1.15)', opacity: 0 }], 800, 1),
   submerge: async (S, a) => { const tk = S.lift(a.p, a.q), h = tk.home.h; S.fall(a.p, [a.q], icon('Water'), h * .24, { each: 5, ms: 480, gap: 40 }); await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: `translateY(${h * .3}px) scale(.8, .5)`, opacity: .1 }], 640, { easing: 'ease-in' }); tk.drop(); },
@@ -187,7 +225,8 @@ export async function animateEvent(S, ev, prev) {
   const now = ev.view, before = uid => prev.creatures.find(c => c.uid === uid);
   if (ev.move && ev.actor) {
     const c = before(ev.actor), foe = 1 - c.owner;
-    if (MOVE[ev.move]) await MOVE[ev.move](S, { p: c.owner, q: c.pos, c: S.at(c.owner, c.pos) }, foe, ev.kind === 'hit' || ev.side === foe ? (ev.move === 'tentacleLash' ? ev.tiles : uniq(ev.tiles)) : [], ev);
+    const q = ev.from ?? c.pos;
+    if (MOVE[ev.move]) await MOVE[ev.move](S, { p: c.owner, q, c: S.at(c.owner, q) }, foe, ev.kind === 'hit' || ev.side === foe ? (MOVES[ev.move].pattern === 'three' ? ev.tiles : uniq(ev.tiles)) : [], ev);
     return;
   }
   if (ev.kind === 'shrink') {   // the closing lane crumbles, and anyone standing there hops inward
@@ -224,6 +263,8 @@ export async function animateEvent(S, ev, prev) {
   if (ev.kind === 'rebirth') { await S.fall(ev.side, [q], icon('Fire'), S.at(ev.side, q).h * .3, { each: 5 }); await S.pop(ev.side, q, icon('Fire'), GROW, 640, 1.2); return; }
   if (ev.kind === 'heal') return S.pop(ev.side, q, icon('Light'), GROW, 560);
   if (ev.kind === 'debuff') return S.pop(ev.side, q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .9, offset: .6 }, { opacity: 0 }], 640, 1);
+  if (ev.element === 'Sky') { S.wait(120).then(() => S.burst(ev.side, [q], '#ffe25a', .8)); return S.pop(ev.side, q, SHAPE.bolt(), [{ transform: 'translateY(-70%) scale(1, 1.3)', opacity: 0 }, { transform: 'none', opacity: 1, offset: .25 }, { transform: 'none', opacity: 1, offset: .6 }, { opacity: 0 }], 520, 1); }
+  if (ev.element === 'Water') return S.pop(ev.side, q, `<span class="c-ice">${raw('ice', '')}</span>`, GROW, 600);
   if (ev.element === 'Fire') return S.pop(ev.side, q, icon('Fire'), [{ transform: 'translateY(20%) scale(.6)', opacity: 0 }, { transform: 'scale(1.05, 1.15)', opacity: .95, offset: .4 }, { transform: 'scale(.95, 1.05)', opacity: .9, offset: .7 }, { transform: 'translateY(-15%) scale(.8)', opacity: 0 }], 600, 1);
 }
 
@@ -233,6 +274,7 @@ export function react(S, ev, prev) {
     const c = ev.view.creatures.find(x => x.uid === d.uid), old = prev.creatures.find(x => x.uid === d.uid);
     if (c.pos == null) continue;
     const t = S.tile(c.owner, c.pos), fig = t.querySelector(':scope > .fig'), bar = t.querySelector('.hp i');
+    if (c.twin != null && d.pos === c.twin) continue;
     if (fig) S.run(fig, [0, -9, 8, -6, 4, 0].map(x => ({ translate: `${x}px 0` })), 380, { fill: 'none' });
     if (bar) S.run(bar, [{ width: `${old.hp / old.max * 100}%` }, { width: `${c.hp / c.max * 100}%` }], 520, { fill: 'none' });
   }

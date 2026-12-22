@@ -17,15 +17,15 @@ const mv = (id, target = null, step = null) => ({ step, move: { id, target } });
 const run = (s, a = {}, b = {}) => E.resolveTurn(s, [a, b]);
 const text = o => o.events.map(e => e.text).join('\n');
 
-test('data: every creature has at least 4 real moves and there are 34 in total', () => {
-  assert.equal(Object.keys(MOVES).length, 34);
+test('data: every creature has at least 4 real moves and there are 55 in total', () => {
+  assert.equal(Object.keys(MOVES).length, 55);
   const used = new Set();
   for (const c of Object.values(CREATURES)) {
     assert.ok(c.moves.length >= 4 && new Set(c.moves).size === c.moves.length, c.name);
     c.moves.forEach(id => { assert.ok(MOVES[id], id); used.add(id); });
     assert.ok(ELEMENTS.includes(c.resist) && ELEMENTS.includes(c.weak));
   }
-  assert.equal(used.size, 34);
+  assert.equal(used.size, 55);
 });
 
 test('teams: cost cap, duplicates and placement are enforced', () => {
@@ -319,4 +319,130 @@ test('damage says whether the target was weak or resistant', () => {
   assert.equal(m('minotaur', 'hornStrike', [0], 'dragon'), 1.5);
   assert.equal(m('dragon', 'fireBreath', [0, 3], 'phoenix'), 0.5);
   assert.equal(m('dragon', 'fireBreath', [0, 3], 'minotaur'), 1);
+});
+
+/* second set of creatures */
+const hpOf = (o, uid) => E.get(o.state ?? o, uid).hp;
+const two = (a, b, seed) => setup([a, ['griffin', 5]], [b, ['griffin', 5]], seed);
+
+test("Ra's Empowerment charges, then fires; bright light skips the charge", () => {
+  let o = run(two(['sphinx', 0], ['minotaur', 0]), { '0-0': mv('rasEmpowerment') });
+  assert.equal(hpOf(o, '1-0'), 340);
+  assert.ok(E.canUse(o.state, E.get(o.state, '0-0'), 'rasEmpowerment'));
+  assert.ok(E.ordersError(o.state, 0, { '0-0': mv('rasEmpowerment') }));                       // now it has to be aimed
+  o = run(o.state, { '0-0': mv('rasEmpowerment', { tiles: [0, 1, 2] }) });
+  assert.equal(hpOf(o, '1-0'), 340 - Math.round(90 * 125 / 110));
+  assert.equal(E.cooldownLeft(o.state, E.get(o.state, '0-0'), 'rasEmpowerment'), 2);
+  const s = two(['sphinx', 0], ['minotaur', 0]); s.tiles[1][0].light = { until: 3 };
+  assert.equal(hpOf(run(s, { '0-0': mv('rasEmpowerment', { tiles: [0, 1, 2] }) }), '1-0'), 340 - Math.round(90 * 125 / 110 * 1.25));
+});
+test('Light Ray and Radiance leave bright light; Dark Aura brings darkness and weakens', () => {
+  let o = run(two(['kitsune', 0], ['minotaur', 0]), { '0-0': mv('lightRay', { tiles: [0, 1, 2] }) });
+  assert.ok(o.state.tiles[1][1].light);
+  o = run(two(['kitsune', 0, ['radiance']], ['minotaur', 0]), { '0-0': mv('radiance', { tiles: [0, 1, 2] }) });
+  assert.ok(E.isLit(o.state, E.get(o.state, '0-0')));
+  const s = two(['hydra', 0, ['darkAura']], ['kraken', 0]), k = E.get(s, '1-0');
+  const before = E.hitDamage(s, k, E.get(s, '0-0'), MOVES.abyss);
+  o = run(s, { '0-0': mv('darkAura') });
+  assert.equal(E.hitDamage(o.state, E.get(o.state, '1-0'), E.get(o.state, '0-0'), MOVES.abyss), Math.round(50 * 105 / 110 * .8 * 1.25));
+  assert.ok(before > 0);
+});
+test('Breach Attack hits Submerged creatures and is stronger after Submerge', () => {
+  let o = run(two(['siren', 0, ['breachAttack']], ['kraken', 0]), { '0-0': mv('breachAttack', { tiles: [0, 1] }) }, { '1-0': mv('submerge') });
+  assert.equal(hpOf(o, '1-0'), 390 - Math.round(60 * 110 / 110 * .5));
+  o = run(two(['hydra', 0], ['minotaur', 0]), { '0-0': mv('submerge') });
+  o = run(o.state, { '0-0': mv('breachAttack', { tiles: [0, 1] }) });
+  assert.equal(hpOf(o, '1-0'), 340 - Math.round(90 * 130 / 110));
+});
+test('Ice Shards leave ice on a miss, ice gives frostbite, and Yeti is immune', () => {
+  let o = run(two(['yeti', 0], ['minotaur', 1]), { '0-0': mv('iceShards', { tiles: [0, 3] }) }, { '1-0': { step: 0, move: null } });
+  assert.ok(!o.state.tiles[1][0].ice);                                                          // it hit
+  o = run(two(['yeti', 0], ['minotaur', 1]), { '0-0': mv('iceShards', { tiles: [0, 3] }) });
+  assert.ok(o.state.tiles[1][0].ice);
+  o = run(o.state, {}, { '1-0': { step: 0, move: null } });
+  assert.equal(hpOf(o, '1-0'), 325);
+  o = run(o.state, {}, { '1-0': { step: 1, move: null } });
+  assert.equal(hpOf(o, '1-0'), 310);                                                            // one more turn after leaving
+  assert.equal(hpOf(run(o.state), '1-0'), 310);
+  o = run(two(['yeti', 0], ['minotaur', 1]), { '0-0': mv('snowFall') });
+  assert.ok(o.state.tiles[0][0].ice); assert.equal(hpOf(o, '0-0'), 330);
+  const y = run(o.state, { '0-0': mv('snowShield') }).state;
+  assert.ok(E.has(y, E.get(y, '0-0'), 'iceMight'));
+});
+test('Rarely Seen halves damage on the first turn only', () => {
+  const s = two(['minotaur', 0], ['yeti', 0]), hit = { '0-0': mv('hornStrike', { tiles: [0] }) };
+  const o = run(s, hit), first = 330 - hpOf(o, '1-0');
+  assert.equal(first, Math.round(90 * 120 / 105 * .5 * .5));
+  assert.equal(hpOf(o, '1-0') - hpOf(run(o.state, hit), '1-0'), Math.round(90 * 120 / 105 * .5));
+});
+test('Energy Feathers shock: using a move costs HP', () => {
+  let o = run(two(['thunderbird', 0, ['energyFeathers']], ['minotaur', 0]), { '0-0': mv('energyFeathers', { tiles: [0, 1, 2, 3, 4, 5] }) }, {});
+  const hp = hpOf(o, '1-0');
+  const s = o.state; s.creatures[0].pos = null; s.creatures[0].ko = true;                       // no storm in the way
+  assert.equal(hpOf(run(s, {}, { '1-0': mv('hornStrike', { tiles: [1] }) }), '1-0'), hp - 20);
+  assert.equal(hpOf(run(s), '1-0'), hp);
+});
+test('Riddle punishes repeating a move, but not charging and firing', () => {
+  const hit = { '1-0': mv('hornStrike', { tiles: [1] }) };
+  let o = run(two(['sphinx', 0], ['minotaur', 0]), {}, hit); assert.equal(hpOf(o, '1-0'), 340);
+  assert.equal(hpOf(run(o.state, {}, hit), '1-0'), 310);
+  o = run(two(['sphinx', 0], ['sphinx', 0]), { '0-0': mv('rasEmpowerment') });
+  assert.equal(hpOf(run(o.state, { '0-0': mv('rasEmpowerment', { tiles: [3, 4, 5] }) }), '0-0'), 320);
+});
+test('One Eye favors its own lane', () => {
+  const s = two(['cyclops', 0], ['minotaur', 0]), c = E.get(s, '0-0'), m = E.get(s, '1-0');
+  assert.equal(E.hitDamage(s, c, m, MOVES.charge), Math.round(70 * 120 / 110 * 1.25));
+  assert.equal(E.hitDamage(s, c, { ...m, pos: 1 }, MOVES.charge), Math.round(70 * 120 / 110 * .85));
+});
+test('Two More Heads grows with HP lost, except to Fire', () => {
+  const s = two(['hydra', 0], ['minotaur', 0]); s.tiles[0][0].fire = { until: 3, hell: true };
+  let o = run(s); assert.equal(E.get(o.state, '0-0').scars, 0);
+  s.creatures[0].scars = 215; assert.equal(E.hydraBonus(s.creatures[0]), .2);
+});
+test('Foxfire burns the squares a missed attack was aimed at', () => {
+  const o = run(two(['kitsune', 0], ['minotaur', 2]), { '0-0': mv('fireTails', { tiles: [0, 1] }) });
+  assert.ok(o.state.tiles[1][0].fire && o.state.tiles[1][1].fire && !o.state.tiles[1][2].fire);
+});
+test('Charm keeps a creature from hurting the Siren, and only her', () => {
+  let o = run(setup([['siren', 0], ['griffin', 1]], [['cerberus', 0], ['minotaur', 5]]), { '0-0': mv('charm', { tiles: [0, 3] }) });
+  o = run(o.state, {}, { '1-0': mv('chainStrike', { tiles: [0, 1, 2] }) });
+  assert.equal(hpOf(o, '0-0'), 250); assert.match(text(o), /charmed and spares Siren/);
+  assert.equal(hpOf(o, '0-1'), 290 - Math.round(60 * 125 / 95));
+});
+test('Luring Song pulls an enemy one lane closer', () => {
+  const o = run(setup([['siren', 0], ['griffin', 5]], [['minotaur', 2], ['golem', 4]]));
+  assert.equal(E.get(o.state, '1-0').pos, 1);
+});
+test('Golem cannot be moved and ignores the first negative effect', () => {
+  const s = two(['minotaur', 0, ['abyss']], ['golem', 0]);
+  let o = run(s, { '0-0': mv('abyss', { tiles: [0], to: 4 }) });
+  assert.equal(E.get(o.state, '1-0').pos, 0);
+  const m = two(['medusa', 1], ['golem', 0]);
+  o = run(m, { '0-0': mv('petrify', { uid: '1-0' }) }); assert.equal(E.speedOf(o.state, E.get(o.state, '1-0')), 40);
+  o = run(run(run(o.state).state).state, { '0-0': mv('petrify', { uid: '1-0' }) }); assert.equal(E.speedOf(o.state, E.get(o.state, '1-0')), 24);
+});
+test('Multiply: two bodies, half damage each way, aimed separately', () => {
+  let s = run(two(['golem', 0], ['cerberus', 0]), { '0-0': mv('multiply') }).state;
+  const g = E.get(s, '0-0'); assert.ok([1, 3].includes(g.twin));
+  assert.ok(!E.stepOptions(s, g).includes(g.twin));
+  const full = E.hitDamage(s, E.get(s, '1-0'), g, MOVES.tripleBite) * 3;
+  assert.equal(345 - hpOf(run(s, {}, { '1-0': mv('tripleBite', { tiles: [0] }) }), '0-0'), Math.round(full / 2));
+  const one = E.hitDamage(s, g, E.get(s, '1-0'), MOVES.rockThrow);
+  let o = run(s, { '0-0': { step: null, move: { id: 'rockThrow', target: { tiles: [0] }, target2: { tiles: [1] } } } });
+  assert.equal(330 - hpOf(o, '1-0'), Math.round(one / 2));
+  o = run(s, { '0-0': mv('rockThrow', { tiles: [0] }) });
+  assert.equal(330 - hpOf(o, '1-0'), Math.round(one / 2) * 2);
+  s = run(run(run(s).state).state).state; assert.equal(E.get(s, '0-0').twin, null);
+});
+test('Rock Throw hits Ascended creatures harder; New Head heals', () => {
+  const s = two(['golem', 0], ['unicorn', 0]), a = E.hitDamage(s, E.get(s, '0-0'), E.get(s, '1-0'), MOVES.rockThrow);
+  s.creatures[4].fx.ascend = { from: 1, until: 3 };
+  assert.ok(Math.abs(E.hitDamage(s, E.get(s, '0-0'), E.get(s, '1-0'), MOVES.rockThrow) - a * 1.5) <= 1);
+  const h = two(['hydra', 0], ['minotaur', 0]); h.creatures[0].hp = 100;
+  assert.equal(hpOf(run(h, { '0-0': mv('newHead') }), '0-0'), 150);
+});
+test('a duel that drags on is forced to end', () => {
+  let s = run(duel(['golem', 0], ['golem', 1])).state, n = 0;
+  while (s.phase !== 'over' && n++ < 40) s = run(s).state;
+  assert.equal(s.phase, 'over'); assert.ok(n > 10 && n < 18, String(n));
 });

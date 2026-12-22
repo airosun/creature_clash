@@ -223,3 +223,18 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(680px, 94vw); max-
 .dmg.weak { color: #d3151b; -webkit-text-stroke-color: #fff; } .dmg.resist { color: #1559c4; -webkit-text-stroke-color: #fff; }
 @container (min-height: 66px) and (max-height: 105px) { .dmg { font-size: 2rem; top: 34%; -webkit-text-stroke-width: 5px; } .dmg b { font-size: 1rem; } }
 @container (max-height: 65.9px) { .dmg { font-size: 1.5rem; display: flex; align-items: center; gap: .25rem; top: calc(50% - 8px); } .dmg b { font-size: .9rem; } }
+
+/* second set: more creatures, ice, light and darkness, Golem's two bodies */
+.setup .cards { grid-template-columns: repeat(4, 1fr); gap: .45rem; } .setup .card { padding: 1.2rem .1rem .4rem; min-width: 0; } .setup .card .icon { font-size: 2.7rem; } .setup .card b { font-size: 1rem; } .setup .card span { font-size: .8rem; } .setup .card em { font-size: .72rem; }
+.setup { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.3fr) 250px; }
+.frieze { grid-template-columns: repeat(8, 1fr); } .frieze span { font-size: clamp(1.8rem, 6.5vw, 3.6rem); aspect-ratio: 1; }
+.home { max-width: 860px; }
+@media (max-width: 1020px) { .setup { grid-template-columns: 1fr 1fr; } } @media (max-width: 760px) { .setup { grid-template-columns: minmax(0, 1fr); } .frieze { grid-template-columns: repeat(4, 1fr); } .frieze span { font-size: 2.8rem; aspect-ratio: 1.2; } }
+.icy::before, .lit-up::before, .gloom::before { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, #bfeaf9cc, #7cc4e088 45%, #d9f4fdcc 60%, #7cc4e088); }
+.lit-up::before { background: radial-gradient(#fff3bdee, #ffd95a88 60%, #ffd95a44); } .gloom::before { background: #3b246699; }
+.icy.lit-up::before { background: radial-gradient(#fff3bdcc, #7cc4e0aa 75%); } .fire.lit-up::before { background: radial-gradient(#fff3bdcc, #e25926aa 75%); }
+.c-ice { color: #1c7fa6; } .fx > .c-ice, .fx > .c-rock, .fx > .c-notes { display: block; width: 100%; height: 100%; } .c-rock { color: #6b5a3c; } .c-notes { color: #7c2a86; } .fxlayer .c-ice { color: #2f9cc4; }
+.bodies { display: flex; gap: .4rem; } .bodies button { min-height: 30px; padding: .1rem .7rem; font-size: .85rem; }
+.fit .mv b { overflow-wrap: anywhere; } @media (min-width: 721px) and (max-width: 1100px) { .fit .mv b { font-size: 1.05rem; } }
+@media (max-width: 760px) and (orientation: portrait) { .fit .bodies button { min-height: 26px; padding: 0 .6rem; font-size: .8rem; } .fit .bodies ~ p:last-child { display: none; } }
+@media (max-height: 640px) and (orientation: landscape) { .fit .bodies ~ p:last-child { display: none; } .fit .bodies button { min-height: 26px; padding-block: 0; } }
