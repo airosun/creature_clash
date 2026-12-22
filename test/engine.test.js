@@ -252,3 +252,20 @@ test('mirrored creatures are named by owner', () => {
   const o = run(setup([['griffin', 0], ['unicorn', 5]], [['griffin', 0], ['medusa', 5]]), { '0-0': mv('clawStrike', { tiles: [0, 1] }) });
   assert.match(text(o), /Player 1's Griffin uses Claw Strike\. Player 2's Griffin takes/);
 });
+
+test('timeline lists actors in the order they act', () => {
+  const s = setup([['phoenix', 0], ['kraken', 5, ['submerge']]], [['minotaur', 0], ['medusa', 5]]);
+  const o = run(s, { '0-0': mv('windScythe', { tiles: [0, 4] }), '0-1': mv('submerge') }, { '1-0': mv('hornStrike', { tiles: [0] }, 1), '1-1': { switchTo: '1-2' } });
+  assert.deepEqual(o.timeline.map(x => x.phase), ['switch', 'first', 'step', 'move', 'move']);
+  assert.deepEqual(o.timeline.filter(x => x.uid).map(x => x.uid), ['1-1', '0-1', '0-0', '1-0']);
+  o.timeline.forEach(x => assert.ok(o.events[x.at]));
+  const k = setup([['griffin', 0], ['unicorn', 5]], [['minotaur', 0], ['medusa', 5]]);
+  k.creatures[4].hp = 1;
+  const d = run(k, { '0-0': mv('clawStrike', { tiles: [0, 1] }) }, { '1-0': mv('hornStrike', { tiles: [0] }) });
+  assert.equal(d.timeline.find(x => x.uid === '1-0').at, null);
+});
+
+test('every move has an animation', async () => {
+  const { hasAnimation } = await import('../public/js/anim.js');
+  for (const id of Object.keys(MOVES)) assert.ok(hasAnimation(id), id);
+});

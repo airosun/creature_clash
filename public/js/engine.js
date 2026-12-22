@@ -211,7 +211,11 @@ export function resolveTurn(state, orders) {
   // When both teams brought the same creature, say whose it is.
   const nameOf = c => (s.creatures.some(x => x.id === c.id && x.owner !== c.owner) ? `Player ${c.owner + 1}'s ` : '') + CREATURES[c.id].name;
   const plain = c => CREATURES[c.id].name;
-  const ev = (text, info = {}) => events.push({ text, ...info, view: view(s) });
+  // Who acts when, for showing the turn order. 'at' is the index of the event where it starts, or null if it never acted.
+  const timeline = [];
+  let using = null;
+  const ev = (text, info = {}) => events.push({ text, ...info, ...(info.actor && using ? { move: using } : {}), view: view(s) });
+  const slot = (phase, c, extra = {}) => timeline.push({ phase, at: events.length, ...(c ? { uid: c.uid, id: c.id, owner: c.owner, speed: speedOf(s, c) } : {}), ...extra });
   const over = () => s.phase === 'over';
   const tie = Object.fromEntries(s.creatures.map(c => [c.uid, rand(s)]));
   const bySpeed = list => [...list].sort((a, b) => speedOf(s, b) - speedOf(s, a) || tie[a.uid] - tie[b.uid]);
@@ -226,12 +230,12 @@ export function resolveTurn(state, orders) {
       if (c.ko || c.pos == null || c.hp > 0) continue;
       if (c.id === 'phoenix' && !c.reborn) {
         c.reborn = true; c.hp = Math.round(c.max * RULES.rebirth); c.fx = {};
-        ev(`${nameOf(c)} rises from its ashes with Rebirth.`, { side: c.owner, tiles: [c.pos], kind: 'heal' });
+        ev(`${nameOf(c)} rises from its ashes with Rebirth.`, { side: c.owner, tiles: [c.pos], kind: 'rebirth' });
       } else {
         const pos = c.pos;
         c.ko = true; c.pos = null; c.hp = 0; c.fx = {};
         s.pending[c.owner].push(pos);
-        ev(`${nameOf(c)} is knocked out.`, { side: c.owner, tiles: [pos], kind: 'ko' });
+        ev(`${nameOf(c)} is knocked out.`, { side: c.owner, tiles: [pos], kind: 'ko', uid: c.uid });
       }
     }
     const out = [0, 1].map(p => s.creatures.every(c => c.owner !== p || c.ko));
@@ -249,6 +253,7 @@ export function resolveTurn(state, orders) {
   for (const c of leaving) {
     const inn = get(s, order(c).switchTo), pos = c.pos;
     let extra = '';
+    slot('switch', c, { into: inn.id });
     if (guards.some(g => g.owner !== c.owner && g.lane === laneOf(pos))) {
       const loss = Math.min(c.hp - 1, Math.round(c.max * RULES.gatekeeper));
       c.hp -= loss; extra = ` Gatekeeper takes ${loss} HP on the way out.`;
@@ -263,12 +268,14 @@ export function resolveTurn(state, orders) {
   const spend = (c, mv) => {
     c.ready[mv.id] = s.turn + mv.cd + 1 + (has(s, c, 'blind') ? 1 : 0);
     c.last = mv.id;
+    using = mv.id;
     if (!c.used.includes(mv.id)) c.used.push(mv.id);
   };
 
   // 2. Moves that go first
   for (const c of bySpeed(actors.filter(c => order(c).move && MOVES[order(c).move.id].first))) {
     const mv = MOVES[order(c).move.id], t = order(c).move.target;
+    slot('first', c, { move: mv.id });
     spend(c, mv);
     const info = { side: c.owner, tiles: [c.pos], kind: 'buff', actor: c.uid };
     if (mv.id === 'ascend') { setFx(s, c, 'ascend', 2); ev(`${nameOf(c)} uses Ascend and takes to the skies.`, info); }
@@ -285,6 +292,7 @@ export function resolveTurn(state, orders) {
   // 3. Steps, all at once
   const steppers = bySpeed(actors.filter(c => order(c).step != null));
   if (steppers.length) {
+    slot('step', null, { who: steppers.map(c => ({ id: c.id, owner: c.owner })) });
     const from = Object.fromEntries(s.creatures.map(c => [c.uid, c.pos]));
     for (const c of steppers) {
       const to = order(c).step;
@@ -309,13 +317,17 @@ export function resolveTurn(state, orders) {
   while (queue.length && !over()) {
     const c = bySpeed(queue)[0];
     queue = queue.filter(x => x !== c);
-    if (c.ko) continue;
     const mv = MOVES[order(c).move.id];
+    slot('move', c, { move: mv.id, ...(c.ko ? { at: null } : {}) });
+    if (c.ko) continue;
+    using = null;
     if (isCursed(s, c, mv.id)) { ev(`${nameOf(c)} is cursed and cannot use ${mv.name}.`, { side: c.owner, tiles: [c.pos], kind: 'miss' }); continue; }
     spend(c, mv);
     if (mv.power) attack(c, mv, order(c).move.target); else support(c, mv, order(c).move.target);
     settle();
   }
+
+  queue.forEach(c => slot('move', c, { at: null, move: order(c).move.id }));   // the battle ended first
 
   function attack(c, mv, target) {
     const foe = 1 - c.owner;
@@ -404,6 +416,8 @@ export function resolveTurn(state, orders) {
   }
 
   // 5. End of turn
+  using = null;
+  const lastMove = events.length;
   if (!over()) {
     for (const u of s.creatures.filter(c => c.id === 'unicorn' && c.pos != null && !c.ko)) {
       const ally = active(s, u.owner).find(a => a !== u && neighbors(u.pos).includes(a.pos));
@@ -435,7 +449,8 @@ export function resolveTurn(state, orders) {
     for (const p of [0, 1]) s.pending[p] = s.pending[p].slice(0, reserve(s, p).length);
     s.phase = s.pending[0].length + s.pending[1].length ? 'replace' : 'plan';
   }
-  return { state: s, events };
+  if (events.length > lastMove) slot('end', null, { at: lastMove });
+  return { state: s, events, timeline };
 }
 
 // picks: for each player, the reserve uids that fill s.pending[player], in order.

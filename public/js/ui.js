@@ -1,6 +1,7 @@
 import { CREATURES, MOVES, ELEMENTS, RULES, COST_CAP, TEAM_SIZE, PATTERN_TEXT } from './data.js';
 import * as E from './engine.js';
 import { icon } from './icons.js';
+import { makeStage, animateEvent, react } from './anim.js';
 import { botOrders, botReplacements, randomTeam } from './bot.js';
 
 const $ = s => document.querySelector(s);
@@ -22,7 +23,9 @@ const store = {
 const fresh = () => ({ screen: 'home', cpu: false, p: 0, teams: [[], []], focus: 'dragon', state: null, orders: [{}, {}], sel: null, msg: '', log: [], picks: [[], []] });
 let G = fresh();
 let skipPass = store.get('skipPass', false);
-let timer = null;
+let fast = store.get('fast', false);
+let playing = 0;                       // changes whenever playback is interrupted
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 /* ---------- mosaic texture ---------- */
 // Roman black-and-white floors: dark figures on pale stone cubes, framed in the player's color.
@@ -102,17 +105,17 @@ function setupScreen() {
 const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
 const fxList = (s, c) => Object.keys(c.fx).filter(k => c.fx[k].until >= s.turn);
 
-function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = [], actor = null, sel = null, act = 'tile' } = {}) {
+function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = [], actor = null, sel = null, act = 'tile', nums = {} } = {}) {
   const sq = (p, q) => {
     const c = s.creatures.find(x => x.owner === p && x.pos === q && !x.ko), t = s.tiles[p][q];
     const mark = (p === bottom ? ownMarks : foeMarks)[q] || '';
     const terrain = [t.fire && (t.fire.hell ? 'hell fire' : 'fire'), t.puddle && 'puddle', t.block && 'blocked'].filter(Boolean);
     const dmg = c && damage.find(d => d.uid === c.uid);
-    return `<button type="button" class="sq ${mark.cls || ''} ${t.fire ? (t.fire.hell ? 'hell' : 'fire') : ''} ${t.puddle ? 'wet' : ''} ${t.block ? 'block' : ''} ${c && c.uid === sel ? 'sel' : ''} ${c && c.uid === actor ? 'actor' : ''}" data-act="${act}" data-p="${p}" data-q="${q}" data-k="t-${p}-${q}"
+    return `<button type="button" class="sq ${mark.cls || ''} ${t.fire ? (t.fire.hell ? 'hell' : 'fire') : ''} ${t.puddle ? 'wet' : ''} ${t.block ? 'block' : ''} ${c && c.uid === sel ? 'sel' : ''} ${c && c.uid === actor ? 'actor' : ''} ${c?.fx.ascend ? 'aloft' : ''} ${c?.fx.submerged ? 'under' : ''}" data-act="${act}" data-p="${p}" data-q="${q}" data-k="t-${p}-${q}"
       aria-label="${whose(p)} ${SQUARE[q]} square${c ? `, ${E.nameOf(c)}, ${c.hp} of ${c.max} HP` : ''}${terrain.length ? ', ' + terrain.join(', ') : ''}${mark.label ? ', ' + mark.label : ''}">
       ${terrain.length ? `<span class="terrain">${t.fire ? icon('Fire', t.fire.hell ? 'c-hell' : 'c-Fire') : ''}${t.puddle ? icon('puddle', 'c-Water') : ''}</span>` : ''}
       ${t.block ? icon('wall', 'wallfig') : ''}
-      ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${E.nameOf(c)}</span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
+      ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${nums[c.uid] ? `<span class="num n${c.owner} ${nums[c.uid].done ? 'spent' : ''}">${nums[c.uid].n}</span>` : ''}${E.nameOf(c)}</span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
       ${ghosts[q] && p === bottom ? `<span class="ghost">${icon(ghosts[q], 'fig')}</span>` : ''}
       ${mark.badge ? `<span class="badge">${mark.badge}</span>` : ''}
       ${dmg ? `<span class="dmg">-${dmg.amount}</span>` : ''}</button>`;
@@ -196,15 +199,75 @@ const passScreen = () => `<div class="pass side-${G.p}"><h2>Pass the device to $
   <button type="button" class="main" data-act="go" data-k="go">I'm ${P(G.p)}</button>
   <label><input type="checkbox" data-act="skip" ${skipPass ? 'checked' : ''}> Skip these screens (for testing alone)</label></div>`;
 
-function playScreen() {
-  const i = G.at, e = G.events[i], last = i >= G.events.length - 1;
-  const marks = e?.tiles ? Object.fromEntries(e.tiles.map(q => [q, { cls: `lit lit-${e.kind} ${e.element ? 'aim-' + e.element : ''}` }])) : {};
-  const bottom = 0, v = e ? e.view : G.before;
-  return `<div class="battle"><div>${board(v, bottom, { ownMarks: e?.side === bottom ? marks : {}, foeMarks: e?.side === 1 - bottom ? marks : {}, damage: e?.damage || [], actor: e?.actor, act: 'peek' })}</div>
-  <section class="panel"><h2>${G.playTitle}</h2>
-    <p class="now">${e ? say(e.text) : 'Both sides held their ground.'}</p>
-    <div class="btns">${last ? `<button type="button" class="main" data-act="done" data-k="adv">${G.state.phase === 'over' ? 'See the result' : 'Continue'}</button>` : `<button type="button" class="main" data-act="next" data-k="adv">Next</button><button type="button" data-act="auto" data-k="auto">${timer ? 'Pause' : 'Play'}</button><button type="button" data-act="end" data-k="end">Skip to end</button>`}</div>
-    <ol class="log">${G.events.slice(0, i + 1).map((x, n) => `<li class="${n === i ? 'cur' : ''}">${say(x.text)}</li>`).join('')}</ol></section></div>`;
+// The turn order bar. Upcoming moves stay hidden until they happen.
+function orderBar() {
+  const i = G.at, cur = G.order.findLastIndex(o => o.at != null && o.at <= i);
+  let n = 0;
+  return G.order.map((o, k) => {
+    const koAt = o.uid ? G.events.findIndex(e => e.kind === 'ko' && e.uid === o.uid) : -1;
+    const out = o.at == null && (koAt < 0 ? i >= G.events.length - 1 : koAt <= i);
+    const state = k === cur ? 'now' : out ? 'out' : k < cur ? 'past' : 'next';
+    if (o.phase === 'step') return `<li class="ord both ${state}"><span class="o-ic">${icon('boot')}</span><b>Steps</b><span>${o.who.length} creature${o.who.length > 1 ? 's' : ''}</span></li>`;
+    if (o.phase === 'end') return `<li class="ord both ${state}"><span class="o-ic">${icon('Fire')}</span><b>End of turn</b><span>Effects</span></li>`;
+    n++;
+    const label = out ? (koAt >= 0 ? 'Knocked out' : 'Did not act') : state === 'next' ? (o.phase === 'move' ? `Speed ${o.speed}` : o.phase === 'switch' ? 'Switch' : 'Goes first') : o.phase === 'switch' ? `To ${CREATURES[o.into].name}` : MOVES[o.move].name;
+    return `<li class="ord s${o.owner} ${state}" ${state === 'now' ? 'aria-current="step"' : ''}><span class="num n${o.owner}">${n}</span><span class="o-ic">${icon(o.id)}</span><b>${CREATURES[o.id].name}</b><span>${label}</span></li>`;
+  }).join('');
+}
+function orderNumbers() {
+  const out = {}; let n = 0;
+  for (const o of G.order) if (o.uid) { n++; out[o.uid] = { n, done: o.at != null && (o.at < G.at || (o.at === G.at && G.stage === 'done')) }; }
+  return out;
+}
+const shownView = () => (G.stage === 'done' && G.events[G.at] ? G.events[G.at].view : prevView());
+const prevView = () => (G.at > 0 ? G.events[G.at - 1].view : G.before);
+const playScreen = () => `<div class="playback"><ol class="order" id="p-order" aria-label="Turn order"></ol><div class="battle"><div><p class="caption" id="p-now"></p><div id="p-board"></div></div>
+  <section class="panel"><h2>${G.playTitle}</h2><div class="btns controls" id="p-ctl"></div><ol class="log" id="p-log"></ol></section></div></div>`;
+// Redraws only the parts that changed, so buttons stay put while things move.
+function patch(id, html) { const el = $('#' + id); if (el && el._html !== html) { const k = document.activeElement?.dataset?.k; el._html = html; el.innerHTML = html; if (k && el.querySelector(`[data-k="${k}"]`)) el.querySelector(`[data-k="${k}"]`).focus({ preventScroll: true }); return true; } }
+function drawControls() {
+  const last = G.stage === 'done' && G.at >= G.events.length - 1;
+  patch('p-ctl', last ? `<button type="button" class="main" data-act="done" data-k="adv">${G.state.phase === 'over' ? 'See the result' : 'Continue'}</button>`
+    : `<button type="button" class="main" data-act="next" data-k="adv">Next</button><button type="button" data-act="auto" data-k="auto">${G.auto ? 'Pause' : 'Play'}</button><button type="button" data-act="fast" data-k="fast" aria-pressed="${fast}" class="${fast ? 'on' : ''}">Fast</button><button type="button" data-act="end" data-k="end">Skip to end</button>`);
+}
+function drawPlay() {
+  const i = G.at, e = G.events[i], done = G.stage === 'done';
+  let marks = {}, order = G.order.length ? orderBar() : '';
+  if (e?.tiles && (done || e.move)) {
+    marks = Object.fromEntries(e.tiles.map(q => [q, { cls: `lit lit-${e.kind} ${e.element ? 'aim-' + e.element : ''}` }]));
+    if (done && e.move && MOVES[e.move].power && !e.damage?.length) marks[e.tiles[0]].badge = 'Miss';
+  }
+  patch('p-order', order); $('#p-order').hidden = !order;
+  const nowEl = $('.ord.now'), bar = $('#p-order'); if (nowEl) bar.scrollLeft = nowEl.offsetLeft - bar.clientWidth / 2 + nowEl.clientWidth / 2;
+  // While a move is in the air, name it but keep the outcome quiet.
+  patch('p-now', e ? (done || !e.move ? say(e.text) : say(e.text).match(/^.*?\./)[0]) : 'Both sides held their ground.');
+  const b = $('#p-board'); b._html = null;
+  patch('p-board', board(done || !e ? (e ? e.view : G.before) : prevView(), 0, { ownMarks: e?.side === 0 ? marks : {}, foeMarks: e?.side === 1 ? marks : {}, damage: done ? e?.damage || [] : [], actor: e?.actor, act: 'peek', nums: orderNumbers() }));
+  drawControls();
+  const shown = G.events.slice(0, done ? i + 1 : i);
+  if (patch('p-log', shown.map((x, n) => `<li class="${n === shown.length - 1 ? 'cur' : ''}">${say(x.text)}</li>`).join(''))) { const l = $('#p-log'); l.scrollTop = l.scrollHeight; }
+}
+async function playFrom(i) {
+  const me = ++playing, ok = () => me === playing && G.screen === 'play';
+  const pause = async ms => { await new Promise(r => setTimeout(r, fast ? ms / 2 : ms)); while (ok() && dlg.open) await new Promise(r => setTimeout(r, 150)); };
+  for (; ok(); i++) {
+    G.at = i; G.stage = 'act';
+    const e = G.events[i], prev = prevView();
+    const mk = () => makeStage($('#p-board .board'), { speed: fast ? 2 : 1, alive: ok });
+    if (e && !calm.matches) {
+      drawPlay();
+      const S = mk();
+      await pause(e.move ? 380 : 120);
+      // A broken animation must never stop the battle.
+      try { if (ok()) await animateEvent(S, e, prev); } catch (x) { console.error(x); }
+      if (!ok()) return;
+    }
+    G.stage = 'done'; drawPlay(); announce();
+    if (e && !calm.matches) react(mk(), e, prev);
+    if (i >= G.events.length - 1) return;
+    await pause(calm.matches ? 1900 : e.damage?.length ? 1150 : 850);
+    if (!ok() || !G.auto) return;
+  }
 }
 function replaceScreen() {
   const s = G.state, p = G.p, need = s.pending[p], picks = G.picks[p];
@@ -224,7 +287,7 @@ function overScreen() {
 /* ---------- dialogs ---------- */
 function openDialog(html) { dlg.innerHTML = `<button type="button" class="quiet close" data-act="close">Close</button>${html}`; dlg.showModal(); dlg.scrollTop = 0; }
 function infoDialog(uid) {
-  const s = G.screen === 'play' && G.events[G.at] ? { ...G.state, ...G.events[G.at].view } : G.state;
+  const s = G.screen === 'play' ? { ...G.state, ...shownView() } : G.state;
   const c = E.get(s, uid), d = CREATURES[c.id];
   const viewer = G.cpu ? 0 : ['plan', 'replace'].includes(G.screen) ? G.p : null, own = viewer === c.owner;
   const list = own ? c.moves : d.moves, a = E.affinityOf(s, c);
@@ -251,6 +314,7 @@ function render() {
   const key = document.activeElement?.dataset?.k;
   app.innerHTML = { home: homeScreen, setup: setupScreen, pass: passScreen, plan: planScreen, play: playScreen, replace: replaceScreen, over: overScreen }[G.screen]();
   $('#restart').hidden = G.screen === 'home';
+  if (G.screen === 'play') drawPlay();
   if (key) document.querySelector(`[data-k="${key}"]`)?.focus({ preventScroll: true });
 }
 function go(screen, extra = {}) { Object.assign(G, { screen, msg: '' }, extra); render(); window.scrollTo(0, 0); }
@@ -269,13 +333,10 @@ function newReplace() {
 function play(title, before, out) {
   G.state = out.state; G.log.push({ turn: before.turn }, ...out.events.map(e => ({ text: e.text })));
   if (before.phase === 'replace') G.log.splice(G.log.length - out.events.length - 1, 1);
-  G.events = out.events; G.at = 0; G.before = before; G.playTitle = title;
-  startTimer(); go('play'); announce();
+  G.events = out.events; G.order = out.timeline || []; G.at = 0; G.stage = 'act'; G.auto = true; G.before = before; G.playTitle = title;
+  go('play'); playFrom(0);
 }
 const announce = () => { $('#live').textContent = say(G.events[G.at]?.text || ''); };
-function startTimer() { stopTimer(); timer = setInterval(() => { if (dlg.open) return; advance(); }, 1900); }
-function stopTimer() { clearInterval(timer); timer = null; }
-function advance() { if (G.at < G.events.length - 1) { G.at++; if (G.at === G.events.length - 1) stopTimer(); render(); announce(); } else stopTimer(); }
 
 function aimAt(q) {
   const s = G.state, c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && !o.switchTo && MOVES[o.move.id];
@@ -346,14 +407,14 @@ const actions = {
     if (o.step === q) o.step = null;
     else if (E.stepOptions(G.state, c, allyOrder(c)).includes(q)) o.step = q;
   },
-  peek(d) { const s = G.screen === 'play' && G.events[G.at] ? G.events[G.at].view : G.state; const c = s.creatures.find(x => x.owner === +d.p && x.pos === +d.q && !x.ko); if (c) infoDialog(c.uid); return true; },
+  peek(d) { const s = G.screen === 'play' ? shownView() : G.state; const c = s.creatures.find(x => x.owner === +d.p && x.pos === +d.q && !x.ko); if (c) infoDialog(c.uid); return true; },
   move(d) {
     const o = ord(G.sel); G.msg = '';
     if (o.move?.id === d.id) { o.move = null; return; }
     const opts = E.patternOptions(MOVES[d.id]);
     o.move = { id: d.id, target: opts?.length === 1 ? { tiles: opts[0] } : null };
     // On a phone the grid is above the moves, so bring it back into view to aim
-    if (E.needsTarget(MOVES[d.id]) && MOVES[d.id].pattern !== 'copy' && innerWidth <= 760) requestAnimationFrame(() => $('.board').scrollIntoView({ block: 'start' }));
+    if (E.needsTarget(MOVES[d.id]) && MOVES[d.id].pattern !== 'copy' && innerWidth <= 760) requestAnimationFrame(() => G.screen === 'plan' && $('.board').scrollIntoView({ block: 'start' }));
   },
   copy: d => { ord(G.sel).move.target = { uid: d.uid }; },
   swap() { const c = E.get(G.state, G.sel), o = ord(c.uid), q = allyOf(c).pos; o.step = o.step === q ? null : q; },
@@ -369,9 +430,10 @@ const actions = {
     play(`Turn ${before.turn}`, before, E.resolveTurn(before, [cleaned(0), cleaned(1)]));
     return true;
   },
-  next() { stopTimer(); advance(); return true; },
-  auto() { timer ? stopTimer() : startTimer(); },
-  end() { stopTimer(); G.at = G.events.length - 1; },
+  next() { if (G.at < G.events.length - 1) playFrom(G.at + 1); else { playing++; G.stage = 'done'; drawPlay(); } return true; },
+  auto() { G.auto = !G.auto; if (G.auto && G.stage === 'done') playFrom(G.at + 1); else drawControls(); return true; },
+  fast() { fast = !fast; store.set('fast', fast); drawControls(); return true; },
+  end() { playing++; G.at = G.events.length - 1; G.stage = 'done'; drawPlay(); announce(); return true; },
   done() { const ph = G.state.phase; if (ph === 'over') go('over'); else if (ph === 'replace') newReplace(); else newPlan(); return true; },
   pickin(d) { const a = G.picks[G.p], n = G.state.pending[G.p].length; if (a.includes(d.uid)) a.splice(a.indexOf(d.uid), 1); else if (n === 1) G.picks[G.p] = [d.uid]; else if (a.length < n) a.push(d.uid); },
   sendin() {
@@ -379,7 +441,7 @@ const actions = {
     const before = G.state; play('Reinforcements', before, E.resolveReplacements(before, G.picks)); return true;
   },
   rematch() { startBattle(); return true; },
-  restart(d) { stopTimer(); const cpu = G.cpu, again = d.k === 'new'; G = fresh(); G.cpu = cpu; go(again ? 'setup' : 'home'); return true; },
+  restart(d) { playing++; const cpu = G.cpu, again = d.k === 'new'; G = fresh(); G.cpu = cpu; go(again ? 'setup' : 'home'); return true; },
   info(d) { infoDialog(d.uid); return true; },
   rules() { rulesDialog(); return true; },
   close() { dlg.close(); return true; },

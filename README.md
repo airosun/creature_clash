@@ -22,6 +22,7 @@ On Render, create a Static Site with `public` as the publish directory, or a Web
 | `public/js/engine.js` | The rules. No browser code, so a server can run it for online play |
 | `public/js/ui.js` | Screens and input |
 | `public/js/bot.js` | The CPU player |
+| `public/js/anim.js` | Move and movement animations |
 | `scripts/sim.js` | The balance check |
 | `test/engine.test.js` | Rules tests |
 
