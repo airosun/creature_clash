@@ -56,8 +56,10 @@ const patIcon = (mv, s) => {
   return `<svg class="pat" viewBox="0 0 34 23" aria-hidden="true">${[3, 4, 5, 0, 1, 2].map((q, i) => !E.isOpen(s, q) ? '' : `<rect x="${(i % 3) * 11 + 1}" y="${(i / 3 | 0) * 11 + 1}" width="10" height="10" class="${on.includes(q) ? 'on' : ''}"/>`).join('')}</svg>`;
 };
 const powerText = mv => (!mv.power ? 'No damage' : mv.pattern === 'three' ? `${mv.power} x ${E.shotsOf(mv)} power` : mv.hits > 1 ? `${mv.power} x ${mv.hits} power` : `${mv.power} power`);
+const chargeText = mv => (mv.charges ? `${mv.charges} charge${mv.charges > 1 ? 's' : ''}` : '');
 const cdText = mv => (mv.cd ? `${mv.cd}-turn cooldown` : 'No cooldown');
-const moveBody = (mv, note = '', s = null) => `${patIcon(mv, s)}<span class="mv-main"><b>${mv.name}</b><span class="mv-sub">${elTag(mv.element)} <span>${powerText(mv)}</span></span><span class="mv-sub"><span class="m-pat">${PATTERN_TEXT[mv.pattern]}${mv.melee ? ', melee' : ''}.</span> <span class="${note ? '' : 'm-cd'}">${note || cdText(mv)}</span></span></span>`;
+// left: charges remaining, when it is known
+const moveBody = (mv, note = '', s = null, left = null) => `<span class="mv-side">${patIcon(mv, s)}${mv.charges ? `<span class="ch ${left != null && left <= 1 ? 'low' : ''}" title="Charges">${left == null ? mv.charges : `${left}/${mv.charges}`}<span class="sr"> charges</span></span>` : ''}</span><span class="mv-main"><b>${mv.name}</b><span class="mv-sub">${mv.element ? elTag(mv.element) : ''} <span>${mv.flat ? `${mv.power} damage` : powerText(mv)}</span></span><span class="mv-sub"><span class="m-pat">${PATTERN_TEXT[mv.pattern]}${mv.melee ? ', melee' : ''}.</span> <span class="${note ? '' : 'm-cd'}">${note || cdText(mv)}</span></span></span>`;
 
 function statBlock(c) {
   return `<dl class="stats"><div><dt>HP</dt><dd>${c.hp}</dd></div><div><dt>Defense</dt><dd>${c.def}</dd></div><div><dt>Speed</dt><dd>${c.spd}</dd></div></dl>
@@ -136,11 +138,12 @@ const allyOf = c => E.active(G.state, c.owner).find(a => a !== c);
 const allyOrder = c => { const a = allyOf(c); return a ? G.orders[c.owner][a.uid] || {} : {}; };
 
 // Which of Golem's two bodies is being aimed.
-const aimKey = (c, mv) => (c.twin != null && G.body === 1 && mv.power && E.needsTarget(mv, G.state) ? 'target2' : 'target');
+const aimKey = (c, mv) => (c.twin != null && G.body === 1 && mv.power && !mv.flat && E.needsTarget(mv, G.state) ? 'target2' : 'target');
 const chargingNow = (c, mv) => mv.charge && !E.chargeReady(G.state, c);
 
 function previewLines(c, mv) {
   if (!mv.power || chargingNow(c, mv)) return '';
+  if (mv.flat) return `<p>${mv.power} damage to anyone hit. Costs ${E.nameOf(c)} ${Math.round(c.max * RULES.sufferCost)} HP.</p>`;
   const pow = E.powerOf(G.state, c, mv);
   return `<ul class="pre">${E.active(G.state, 1 - c.owner).map(e => {
     const one = Math.max(1, Math.round(E.hitDamage(G.state, c, e, mv, pow) * (c.twin != null ? .5 : 1) * (e.twin != null ? .5 : 1))), n = E.shotsOf(mv), m = E.affinityMult(G.state, e, mv.element);
@@ -176,7 +179,7 @@ function planScreen() {
     (t.tiles || []).forEach(q => { const n = m.pattern === 'three' ? t.tiles.filter(z => z === q).length : 0; foeMarks[q] = { cls: `${cls} aim-${m.element}`, badge: n ? `${n} hit${n > 1 ? 's' : ''}` : '', label: 'targeted' }; });
     if (t.to != null) foeMarks[t.to] = { cls: 'sendto', badge: 'Send here', label: 'destination' };
   };
-  const ally = allyOf(c), key = mv ? aimKey(c, mv) : 'target', two = mv && c.twin != null && mv.power && E.needsTarget(mv, s);
+  const ally = allyOf(c), key = mv ? aimKey(c, mv) : 'target', two = mv && c.twin != null && mv.power && !mv.flat && E.needsTarget(mv, s);
   if (ally) paint(G.orders[p][ally.uid], 'aim2');
   if (two) paint({ ...o, move: { id: mv.id, target: o.move[key === 'target' ? 'target2' : 'target'] } }, 'aim2');
   if (mv) paint({ ...o, move: { id: mv.id, target: o.move[key] } }, 'aim');
@@ -191,11 +194,11 @@ function planScreen() {
   return `<div class="battle plan side-${p}"><div class="field">${board(s, p, { ownMarks, foeMarks, ghosts, sel: c.uid })}</div>
   <section class="panel"><h2>Turn ${s.turn}. ${G.cpu ? 'Give' : `${P(p)}, give`} your orders</h2>
     <div class="tabs">${mine.map(a => `<button type="button" data-act="sel" data-uid="${a.uid}" data-k="tab-${a.uid}" aria-pressed="${a.uid === c.uid}" class="${a.uid === c.uid ? 'on' : ''}">${icon(a.id)}<span><b>${E.nameOf(a)}</b><span>${summary(a)}</span></span></button>`).join('')}</div>
-    <div class="moves">${c.moves.map(id => {
+    ${E.isSpent(c) ? `<div class="moves spent"><button type="button" class="mv ${mv?.flat ? 'on' : ''}" data-act="move" data-id="suffer" data-k="m-suffer" aria-pressed="${!!mv?.flat}" ${o.switchTo ? 'disabled' : ''}>${moveBody(MOVES.suffer, `${E.nameOf(c)} has no charges left`, s)}</button></div>` : `<div class="moves">${c.moves.map(id => {
       const m = MOVES[id], left = E.cooldownLeft(s, c, id), cur = E.isCursed(s, c, id);
-      const note = cur ? 'Locked by Curse' : left ? `Ready in ${left} turn${left > 1 ? 's' : ''}` : '';
-      return `<button type="button" class="mv ${mv === m ? 'on' : ''}" data-act="move" data-id="${id}" data-k="m-${id}" aria-pressed="${mv === m}" ${note || o.switchTo ? 'disabled' : ''}>${moveBody(m, note, s)}</button>`;
-    }).join('')}</div>
+      const note = c.charges[id] <= 0 ? 'No charges left' : cur ? 'Locked by Curse' : left ? `Ready in ${left} turn${left > 1 ? 's' : ''}` : '';
+      return `<button type="button" class="mv ${mv === m ? 'on' : ''}" data-act="move" data-id="${id}" data-k="m-${id}" aria-pressed="${mv === m}" ${note || o.switchTo ? 'disabled' : ''}>${moveBody(m, note, s, c.charges[id])}</button>`;
+    }).join('')}</div>`}
     <div class="aimbox">${info}</div>
     <div class="actions">${canSwap ? `<button type="button" data-act="swap" data-k="swap" class="alt ${o.step === ally.pos ? 'on' : ''}" aria-label="Swap places with ${E.nameOf(ally)}">${icon('swap')}<span>Swap<br>places</span></button>` : ''}
       ${res.map(r => `<button type="button" data-act="switch" data-uid="${r.uid}" data-k="sw-${r.uid}" class="alt ${o.switchTo === r.uid ? 'on' : ''}" aria-label="Switch to ${E.nameOf(r)}, ${r.hp} HP" ${ally && G.orders[p][ally.uid]?.switchTo === r.uid ? 'disabled' : ''}>${icon(r.id)}<span>Switch<br>${r.hp} HP</span></button>`).join('')}
@@ -313,12 +316,14 @@ function infoDialog(uid) {
     <p>Speed now ${E.speedOf(s, c)}. Defense now ${E.defenseOf(s, c)}.${c.id === 'dragon' ? ` Hoard bonus ${c.hoard * 10}%.` : ''}${c.id === 'hydra' ? ` Two More Heads bonus ${Math.round(E.hydraBonus(c) * 100)}%.` : ''}${c.clay ? ' Living Clay is ready.' : ''}${a.resist !== d.resist || a.weak !== d.weak ? ` Camouflage: resists ${a.resist}, weak to ${a.weak}.` : ''}</p>
     ${statBlock(d)}
     <h3>${own ? 'Equipped moves' : 'Possible moves'}</h3>${own ? '' : '<p class="hint">You learn which 4 are equipped as they get used.</p>'}
-    <div class="moves">${list.map(id => `<div class="mv ${!own && c.used.includes(id) ? 'on' : ''}">${moveBody(MOVES[id], !own && c.used.includes(id) ? `Seen. ${cdText(MOVES[id])}` : '')}<span class="mv-text">${MOVES[id].text}</span></div>`).join('')}</div>`);
+    <div class="moves">${list.map(id => `<div class="mv ${!own && c.used.includes(id) ? 'on' : ''}">${moveBody(MOVES[id], !own && c.used.includes(id) ? `Seen. ${cdText(MOVES[id])}` : '', null, own || c.used.includes(id) ? c.charges[id] : null)}<span class="mv-text">${MOVES[id].text}</span></div>`).join('')}</div>`);
 }
 const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <p>Each player brings 4 creatures: 2 on the grid and 2 in reserve. Knock out all 4 enemies to win.</p>
   <h3>Each turn</h3><p>Both players give orders in secret. Each creature can step one square and use one move, or it can switch with a reserve.</p>
   <ol><li>Switches happen first. The reserve arrives on the same square.</li><li>Moves marked "Goes first" happen next.</li><li>Creatures step.</li><li>All other moves happen, fastest creature first.</li><li>Burns and burning squares deal damage.</li></ol>
+  <h3>Charges</h3><p>Each move can only be used a set number of times per match, shown under its shape. Strong moves and healing get fewer. Charges never come back.</p>
+  <p>When a creature has no charges left on any of its 4 moves, all it can do is <b>Suffer</b>: ${RULES.sufferDamage} damage to a row, the same for every creature, at a cost of ${RULES.sufferCost * 100}% of its max HP each time. It can still step or switch.</p>
   <h3>Aiming</h3><p>Attacks hit squares, not creatures. If nobody is standing there when the move lands, it misses.</p>
   <p>Melee moves hit the enemy front row. They reach the back row only when the front row is empty.</p>
   <h3>Damage</h3><p>Damage is the move's power times the user's stat for that element, divided by the target's Defense. Weak targets take ${RULES.weak}x and resistant targets take ${RULES.resist}x.</p>
@@ -326,7 +331,7 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <li><b>Ice:</b> ending a turn on it gives frostbite, ${RULES.frostbite} damage that turn and the next. Fire melts it.</li><li><b>Bright light and darkness:</b> Light moves do 25% more when the user or target is in bright light. Dark moves do the same in darkness.</li>
   <li><b>Burn:</b> ${RULES.burn} damage at the end of each turn.</li><li><b>Blind:</b> for the next 2 turns, moves used get +1 cooldown.</li><li><b>Shock:</b> for the next 2 turns, using a move costs ${RULES.shock} HP.</li></ul>
   <p>Switching out clears every effect on a creature. Cooldowns keep running.</p>
-  <h3>One against one</h3><p>When each side is down to its last creature, one outer lane closes for both sides. The rest of the battle is fought on 2 by 2 grids. If it is still going after ${RULES.closeInAfter} turns there, both creatures start losing HP, more each turn.</p>`);
+  <h3>One against one</h3><p>When each side is down to its last creature, one outer lane closes for both sides. The rest of the battle is fought on 2 by 2 grids.</p>`);
 
 /* ---------- flow ---------- */
 function render() {
@@ -363,7 +368,7 @@ function aimAt(q) {
   const s0 = G.state, c0 = E.get(s0, G.sel), m0 = ord(c0.uid).move, k0 = m0 && aimKey(c0, MOVES[m0.id]);
   aimOne(q, k0);
   // Golem split in two: once the first body is aimed, move on to the second.
-  if (m0 && c0.twin != null && k0 === 'target' && !m0.target2 && MOVES[m0.id].power && m0.target && !E.targetError(s0, c0, MOVES[m0.id], m0.target)) G.body = 1;
+  if (m0 && c0.twin != null && k0 === 'target' && !m0.target2 && MOVES[m0.id].power && !MOVES[m0.id].flat && m0.target && !E.targetError(s0, c0, MOVES[m0.id], m0.target)) G.body = 1;
 }
 function aimOne(q, key) {
   const s = G.state, c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && !o.switchTo && MOVES[o.move.id];

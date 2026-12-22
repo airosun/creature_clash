@@ -18,7 +18,8 @@ const run = (s, a = {}, b = {}) => E.resolveTurn(s, [a, b]);
 const text = o => o.events.map(e => e.text).join('\n');
 
 test('data: every creature has at least 4 real moves and there are 55 in total', () => {
-  assert.equal(Object.keys(MOVES).length, 55);
+  for (const m of Object.values(MOVES)) assert.ok(m.flat || m.charges > 0, m.id);
+  assert.equal(Object.keys(MOVES).length, 56)   // 55 and Suffer;
   const used = new Set();
   for (const c of Object.values(CREATURES)) {
     assert.ok(c.moves.length >= 4 && new Set(c.moves).size === c.moves.length, c.name);
@@ -441,8 +442,29 @@ test('Rock Throw hits Ascended creatures harder; New Head heals', () => {
   const h = two(['hydra', 0], ['minotaur', 0]); h.creatures[0].hp = 100;
   assert.equal(hpOf(run(h, { '0-0': mv('newHead') }), '0-0'), 150);
 });
-test('a duel that drags on is forced to end', () => {
-  let s = run(duel(['golem', 0], ['golem', 1])).state, n = 0;
-  while (s.phase !== 'over' && n++ < 40) s = run(s).state;
-  assert.equal(s.phase, 'over'); assert.ok(n > 10 && n < 18, String(n));
+test('moves use up charges, and a spent creature must Suffer or switch', () => {
+  let s = two(['minotaur', 0], ['golem', 1]);
+  s = run(s, { '0-0': mv('hornStrike', { tiles: [0] }) }).state;
+  let c = E.get(s, '0-0'); assert.equal(c.charges.hornStrike, 9);
+  assert.ok(E.ordersError(s, 0, { '0-0': mv('suffer', { tiles: [0, 1, 2] }) }));
+  c.charges.hornStrike = 0; assert.ok(!E.canUse(s, c, 'hornStrike'));
+  c.moves.forEach(id => { c.charges[id] = 0; });
+  assert.match(E.ordersError(s, 0, {}), /Suffer/);
+  assert.equal(E.ordersError(s, 0, { '0-0': { switchTo: '0-2' } }), null);
+  const o = run(s, { '0-0': mv('suffer', { tiles: [0, 1, 2] }) });
+  assert.equal(345 - hpOf(o, '1-0'), 40); assert.equal(340 - hpOf(o, '0-0'), 34);
+});
+test('Suffer does the same damage to everyone and can knock out its user', () => {
+  for (const id of ['dragon', 'golem', 'yeti', 'unicorn']) {
+    const s = two(['kraken', 0], [id, 0]); s.creatures[0].moves.forEach(m => { s.creatures[0].charges[m] = 0; });
+    assert.equal(E.get(s, '1-0').hp - hpOf(run(s, { '0-0': mv('suffer', { tiles: [0, 1, 2] }) }), '1-0'), 40, id);
+  }
+  const s = two(['kraken', 0], ['golem', 0]); s.creatures[0].moves.forEach(m => { s.creatures[0].charges[m] = 0; }); s.creatures[0].hp = 20;
+  assert.ok(E.get(run(s, { '0-0': mv('suffer', { tiles: [3, 4, 5] }) }).state, '0-0').ko);
+});
+test("charging Ra's Empowerment is free; firing it uses a charge", () => {
+  let s = run(two(['sphinx', 0], ['minotaur', 0]), { '0-0': mv('rasEmpowerment') }).state;
+  assert.equal(E.get(s, '0-0').charges.rasEmpowerment, 4);
+  s = run(s, { '0-0': mv('rasEmpowerment', { tiles: [3, 4, 5] }) }).state;
+  assert.equal(E.get(s, '0-0').charges.rasEmpowerment, 3);
 });

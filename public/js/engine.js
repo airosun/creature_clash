@@ -44,11 +44,11 @@ export function createBattle(teams, seed = (Math.random() * 2 ** 32) >>> 0) {
     turn: 1, phase: 'plan', winner: null, seed,
     creatures: teams.flatMap((t, p) => t.map((c, i) => ({
       uid: `${p}-${i}`, owner: p, id: c.id, hp: CREATURES[c.id].hp, max: CREATURES[c.id].hp,
-      pos: c.pos ?? null, ko: false, moves: [...c.moves], ready: {}, fx: {}, last: null, used: [],
+      pos: c.pos ?? null, ko: false, moves: [...c.moves], ready: {}, charges: Object.fromEntries(c.moves.map(id => [id, MOVES[id].charges])), fx: {}, last: null, used: [],
       hoard: 0, gaze: 0, reborn: false, scars: 0, clay: false, twin: null,
     }))),
     tiles: [0, 1].map(() => ALL.map(() => ({ fire: null, puddle: null, block: null, ice: null, light: null, dark: null }))),
-    pending: [[], []], closed: null, closedAt: null,
+    pending: [[], []], closed: null,
   };
   s.creatures.filter(c => c.pos != null).forEach(c => enter(s, c));
   return s;
@@ -111,10 +111,13 @@ export function affinityMult(s, c, element) {
 export const canStep = (s, c) => !has(s, c, 'clamp') && !has(s, c, 'gazed');
 export const cooldownLeft = (s, c, id) => Math.max(0, (c.ready[id] || 0) - s.turn);
 export const isCursed = (s, c, id) => has(s, c, 'curse') && c.fx.curse.move === id;
-export const canUse = (s, c, id) => c.moves.includes(id) && !cooldownLeft(s, c, id) && !isCursed(s, c, id);
+// Out of charges on every equipped move: only Suffer is left.
+export const isSpent = c => c.moves.every(id => c.charges[id] <= 0);
+export const canUse = (s, c, id) => (id === 'suffer' ? isSpent(c) : c.moves.includes(id) && c.charges[id] > 0 && !cooldownLeft(s, c, id) && !isCursed(s, c, id));
 
 // Damage of ONE hit against a creature where it stands now.
 export function hitDamage(s, atk, def, move, power = move.power) {
+  if (move.flat) return move.power;
   let d = power * CREATURES[atk.id].el[move.element] / defenseOf(s, def) * affinityMult(s, def, move.element);
   if (atk.id === 'dragon') d *= 1 + Math.min(RULES.hoardMax, atk.hoard * RULES.hoardStep);
   if (move.element === 'Water' && tileOn(s, def.owner, def.pos, 'puddle') && !has(s, def, 'ascend')) d *= RULES.puddleWater;
@@ -218,6 +221,7 @@ export function ordersError(s, p, orders) {
   if (new Set(switches).size !== switches.length) return 'Two creatures cannot switch to the same reserve.';
   for (const c of mine) {
     const o = orders[c.uid];
+    if (isSpent(c) && !o?.switchTo && !o?.move) return `${nameOf(c)} is out of charges. Use Suffer or switch.`;
     if (!o) continue;
     if (o.switchTo) {
       if (!reserve(s, p).some(r => r.uid === o.switchTo)) return 'That reserve is not available.';
@@ -247,7 +251,6 @@ function shrink(s, events) {
   const pair = left.flat(), empty = [0, 2].filter(l => pair.every(c => laneOf(c.pos) !== l));
   const from = empty.length ? empty : [0, 2];
   s.closed = from[Math.floor(rand(s) * from.length)];
-  s.closedAt = s.turn;
   for (const side of s.tiles) for (const [q, t] of side.entries()) { t.block = null; if (!isOpen(s, q)) for (const k of Object.keys(t)) t[k] = null; }
   for (const c of pair) { c.twin = null; delete c.fx.split; if (!isOpen(s, c.pos)) c.pos = rowOf(c.pos) * 3 + 1; }
   events.push({ text: 'One creature is left on each side. The battlefield shrinks to 2 by 2.', kind: 'shrink', tiles: [], view: view(s) });
@@ -347,10 +350,12 @@ export function resolveTurn(state, orders) {
 
   const actors = started.filter(c => !order(c).switchTo);
   const fires = new Set(actors.filter(c => order(c).move && MOVES[order(c).move.id].charge && chargeReady(state, get(state, c.uid))).map(c => c.uid));
-  const spend = (c, mv) => {
+  const spend = (c, mv, free = false) => {
+    using = mv.id;
+    if (mv.flat) return;
+    if (!free) c.charges[mv.id]--;
     c.ready[mv.id] = s.turn + mv.cd + 1 + (has(s, c, 'blind') ? 1 : 0);
     c.last = mv.id;
-    using = mv.id;
     if (!c.used.includes(mv.id)) c.used.push(mv.id);
   };
 
@@ -414,18 +419,24 @@ export function resolveTurn(state, orders) {
     using = null;
     if (isCursed(s, c, mv.id)) { ev(`${nameOf(c)} is cursed and cannot use ${mv.name}.`, { side: c.owner, tiles: [c.pos], kind: 'miss' }); continue; }
     const prev = c.last, { target, target2 } = order(c).move, fired = fires.has(c.uid);
-    spend(c, mv);
+    spend(c, mv, mv.charge && !fired);   // gathering power does not use up a charge
     if (mv.charge && !fired) {
       setFx(s, c, 'charging', 1); c.ready[mv.id] = s.turn + 1;
       ev(`${nameOf(c)} uses ${mv.name}. It gathers the sun's power and can fire next turn.`, { side: c.owner, tiles: [c.pos], kind: 'buff', actor: c.uid });
     } else if (mv.power) {
-      const twin = c.twin;
+      const twin = mv.flat ? null : c.twin;
       attack(c, mv, target, twin != null);
       if (mv.charge) delete c.fx.charging;
       settle();
       if (twin != null && !over()) { using = mv.id; attack(c, mv, target2 || target, true, twin); }
     } else support(c, mv, target);
     settle();
+    if (mv.flat && !over() && !c.ko) {
+      const loss = Math.max(1, Math.round(c.max * RULES.sufferCost));
+      hurt(c, loss, null); using = null;
+      ev(`Suffering costs ${nameOf(c)} ${loss} HP.`, { side: c.owner, tiles: [c.pos], kind: 'hit', damage: [{ uid: c.uid, amount: loss, pos: c.pos }] });
+      settle();
+    }
     if (!over()) { answer(c, mv, prev, fired); settle(); }
   }
 
@@ -447,6 +458,7 @@ export function resolveTurn(state, orders) {
       if (has(s, c, 'charmed') && c.fx.charmed.by === e.uid) { lines.push(`It is charmed and spares ${nameOf(e)}.`); continue; }
       if (has(s, e, 'submerged') && !mv.breach) { lines.push(`${nameOf(e)} is submerged and avoids it.`); continue; }
       const mult = affinityMult(s, e, mv.element);
+      if (mv.flat) { victims.push({ e, parts: [{ uid: e.uid, pos: struck[0][0], mult: 1, amount: mv.power }], dmg: mv.power, mult: 1 }); continue; }
       const share = (half ? 0.5 : 1) * (e.twin != null ? 0.5 : 1);
       const parts = struck.map(([q, n]) => ({ uid: e.uid, pos: q, mult, amount: Math.max(1, Math.round(n * hitDamage(s, c, { ...e, pos: q }, mv, power) * share)) }));
       victims.push({ e, parts, dmg: parts.reduce((a, b) => a + b.amount, 0), mult });
@@ -575,12 +587,6 @@ export function resolveTurn(state, orders) {
       hurt(c, burn + fire, 'Fire'); hurt(c, frost, 'Water');
       const from = [burn && 'its burn', fire && 'the burning square', frost && 'frostbite'].filter(Boolean);
       ev(`${nameOf(c)} takes ${total} from ${from.join(' and ')}.`, { side: c.owner, tiles: [c.pos], kind: 'hit', element: burn + fire ? 'Fire' : 'Water', damage: [{ uid: c.uid, amount: total, pos: c.pos }] });
-    }
-    // A last resort so no duel can go on forever.
-    const late = s.closed == null ? 0 : s.turn - s.closedAt - RULES.closeInAfter + 1;
-    if (late > 0) {
-      const damage = [0, 1].flatMap(p => active(s, p)).map(c => { const amount = Math.round(c.max * RULES.closeInStep * late); hurt(c, amount, 'Dark'); return { uid: c.uid, amount, pos: c.pos }; });
-      ev(`The battlefield closes in. Both creatures lose ${Math.round(RULES.closeInStep * late * 100)}% of their max HP.`, { tiles: [], kind: 'hit', damage });
     }
     settle();
     for (const b of s.creatures.filter(c => !over() && c.id === 'thunderbird' && c.pos != null && !c.ko)) {

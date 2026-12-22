@@ -33,7 +33,7 @@ function danger(s, c, pos) {
   const here = { ...c, pos };
   let v = 0;
   for (const e of E.active(s, 1 - c.owner)) {
-    const pool = (e.used.length === 4 ? e.used : CREATURES[e.id].moves).filter(id => MOVES[id].power && !E.cooldownLeft(s, e, id) && !E.isCursed(s, e, id) && (!MOVES[id].charge || E.chargeReady(s, e)));
+    const pool = (e.used.length === 4 ? e.used : CREATURES[e.id].moves).filter(id => MOVES[id].power && !(e.used.includes(id) && e.charges[id] <= 0) && !E.cooldownLeft(s, e, id) && !E.isCursed(s, e, id) && (!MOVES[id].charge || E.chargeReady(s, e)));
     const est = pool.map(id => {
       const mv = MOVES[id];
       if (mv.melee && E.rowOf(pos) === 1 && frontHeld) return 0;
@@ -54,7 +54,7 @@ function danger(s, c, pos) {
 function matchup(s, c) {
   const foes = E.active(s, 1 - c.owner);
   const best = (a, d, ids) => Math.max(0, ...ids.filter(id => MOVES[id].power).map(id => MOVES[id].hits * E.hitDamage(s, a, { ...d, pos: d.pos ?? 0 }, MOVES[id])));
-  return foes.reduce((v, e) => v + best(c, e, c.moves) / e.hp - best(e, c, CREATURES[e.id].moves) / c.hp, 0);
+  return foes.reduce((v, e) => v + best(c, e, c.moves.filter(id => c.charges[id] > 0)) / e.hp - best(e, c, CREATURES[e.id].moves) / c.hp, 0);
 }
 export function botReplacements(s, p) {
   return E.reserve(s, p).sort((a, b) => matchup(s, b) - matchup(s, a)).slice(0, s.pending[p].length).map(c => c.uid);
@@ -83,7 +83,7 @@ export function botOrders(s, p, r = Math.random) {
     // A later order must not break an earlier one
     if (ally && orders[ally.uid]?.step === c.pos && o.step == null && !E.canStep(s, c)) delete orders[ally.uid].step;
     let best = -1, others = [];
-    for (const id of c.moves.filter(id => E.canUse(s, c, id))) {
+    for (const id of E.isSpent(c) ? ['suffer'] : c.moves.filter(id => E.canUse(s, c, id))) {
       const mv = MOVES[id], opts = E.patternOptions(mv, s);
       let cands = [];
       if (mv.charge && !E.chargeReady(s, c)) cands = [{ target: null, v: 48 }];

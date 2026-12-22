@@ -22,7 +22,7 @@ export const RULES = {
   riddle: 30,
   sameLane: 1.25, otherLane: 0.85,   // One Eye
   unseen: 0.5,
-  closeInAfter: 10, closeInStep: 0.10,   // turns on the 2 by 2 field before both sides start losing HP
+  sufferDamage: 40, sufferCost: 0.10,   // Suffer: flat damage, and the share of max HP it costs
 };
 
 const el = (Fire, Water, Earth, Sky, Light, Dark) => ({ Fire, Water, Earth, Sky, Light, Dark });
@@ -140,6 +140,20 @@ export const MOVES = {
   charm: m('Charm', 'Dark', 60, 'lane', 4, 'For 2 turns, creatures hit cannot hurt the user with attacks.', { charm: true }),
   enhance: m('Enhance', 'Light', 0, 'heal', 3, 'The user and an adjacent ally do 25% more damage for 3 turns.', { might: 0.25 }),
 };
+// Charges: how many times each move can be used in a match. Strong moves and healing get fewer.
+const CHARGES = {
+  12: 'fireBreath waterGun slam iceShards clawStrike fireTails tentacleLash',
+  10: 'tripleBite rockThrow hornStrike tailSwipe',
+  8: 'lightRay windScythe charge snowballFight steamLance',
+  6: 'electroBlast abyss chainStrike clampDown pounce sparkingEmbers screech monstrousStrike breachAttack tackle petrify',
+  5: 'hellFlame phoenixDive inkShot radiance confuse',
+  4: 'fireBall fieryFeathers energyFeathers rasEmpowerment ascend reverseScale harden wingGust submerge downpour maze darkAura ignition snowFall',
+  3: 'charm curse camouflage electrify enhance snowShield healingGlow newHead',
+  2: 'multiply',
+};
+for (const [n, ids] of Object.entries(CHARGES)) for (const id of ids.split(' ')) MOVES[id].charges = +n;
+// Not in any creature's list. It is all a creature can do once every equipped move is out of charges.
+MOVES.suffer = m('Suffer', null, RULES.sufferDamage, 'row', 0, `Always does ${RULES.sufferDamage} damage, whoever uses it and whoever it hits. Costs the user ${RULES.sufferCost * 100}% of its max HP.`, { flat: true });
 for (const [id, mv] of Object.entries(MOVES)) mv.id = id;
 for (const [id, c] of Object.entries(CREATURES)) c.id = id;
 
