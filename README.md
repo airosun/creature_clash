@@ -41,7 +41,7 @@ Rules the original design left open, and what the prototype does:
 - Bright light and darkness last 3 turns. Light moves do 25% more when the user or target is in bright light; Dark moves do the same in darkness. They replace each other.
 - Shock costs 20 HP each time the creature uses a move, for 2 turns. Frostbite does 15 per turn, that turn and the next. Fire melts ice.
 - Two More Heads, Riddle (30), Storm Herald (25), One Eye (+25% / -15%) and the rest are numbers in `data.js`.
-- After 10 turns on the 2 by 2 field, both creatures lose 10% of max HP per turn, rising by 10% each turn, so no match can go on forever.
+- After 10 turns on the 2 by 2 field, both creatures lose 10% of max HP per turn, rising by 10% each turn, so duels always end. Nothing yet stops a rare stall before that point (1 in 10,000 simulated matches).
 - Hoard adds 10% damage per turn on the same square, up to 30%.
 - Gatekeeper takes 10% of max HP and cannot knock a creature out.
 - Treasure Guard reduces damage by 25%.
