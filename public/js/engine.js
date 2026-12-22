@@ -391,7 +391,7 @@ export function resolveTurn(state, orders) {
     }
     ev(`${nameOf(c)} uses ${mv.name}.${note} ${lines.join(' ')}`, {
       side: foe, tiles, kind: victims.length ? 'hit' : 'miss', element: mv.element, actor: c.uid,
-      damage: victims.map(v => ({ uid: v.e.uid, amount: v.dmg })),
+      damage: victims.map(v => ({ uid: v.e.uid, amount: v.dmg, mult: v.mult })),
     });
     // Forced movement
     for (const { e } of victims) {

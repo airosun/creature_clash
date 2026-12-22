@@ -120,7 +120,7 @@ function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = 
       ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${nums[c.uid] ? `<span class="num n${c.owner} ${nums[c.uid].done ? 'spent' : ''}">${nums[c.uid].n}</span>` : ''}<span class="nt">${E.nameOf(c)}</span></span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
       ${ghosts[q] && p === bottom ? `<span class="ghost">${icon(ghosts[q], 'fig')}</span>` : ''}
       ${mark.badge ? `<span class="badge">${mark.badge}</span>` : ''}
-      ${dmg ? `<span class="dmg">-${dmg.amount}</span>` : ''}</button>`;
+      ${dmg ? `<span class="dmg ${dmg.mult > 1 ? 'weak' : dmg.mult < 1 ? 'resist' : ''}">-${dmg.amount}${dmg.mult > 1 ? '<b>WEAK!</b>' : dmg.mult < 1 ? '<b>RESIST!</b>' : ''}</span>` : ''}</button>`;
   };
   const top = 1 - bottom, two = s.closed == null ? '' : 'two', open = q => E.isOpen(s, q);
   const strip = p => `<div class="strip ${p === bottom ? 'own' : ''}"><span>${P(p)}</span>${s.creatures.filter(c => c.owner === p).map(c => `<button type="button" class="chip ${c.ko ? 'ko' : c.pos == null ? 'res' : ''}" data-act="info" data-uid="${c.uid}" data-k="i-${c.uid}" aria-label="${E.nameOf(c)} details${c.ko ? ', knocked out' : c.pos == null ? ', in reserve' : ''}">${icon(c.id)}<span>${c.ko ? 'Out' : c.hp}</span></button>`).join('')}</div>`;

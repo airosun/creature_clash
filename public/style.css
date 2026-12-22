@@ -217,3 +217,9 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(680px, 94vw); max-
 @media (max-width: 720px) and (orientation: landscape) { .fit .actions { gap: .25rem; } .fit .actions .alt { padding: 0 .15rem; gap: .2rem; } .fit .actions .alt .icon { font-size: 1.1rem; margin: 0; } .fit .actions .alt span { font-size: .68rem; } .fit .actions .main { font-size: 1rem; padding-inline: .3rem; } }
 .fit .tabs, .fit .battle .moves { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fit .tabs button > span { min-width: 0; } .fit .tabs span span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 721px) and (max-width: 1100px) { .fit .actions .alt { padding: .2rem .25rem; gap: .3rem; font-size: .8rem; } .fit .actions .alt .icon { margin: 0; font-size: 1.4rem; } }
+
+/* damage numbers: red for weak, blue for resist */
+.dmg { display: grid; justify-items: center; white-space: nowrap; } .dmg b { font: 700 1.25rem/1 Grenze, serif; letter-spacing: .02em; }
+.dmg.weak { color: #d3151b; -webkit-text-stroke-color: #fff; } .dmg.resist { color: #1559c4; -webkit-text-stroke-color: #fff; }
+@container (min-height: 66px) and (max-height: 105px) { .dmg { font-size: 2rem; top: 34%; -webkit-text-stroke-width: 5px; } .dmg b { font-size: 1rem; } }
+@container (max-height: 65.9px) { .dmg { font-size: 1.5rem; display: flex; align-items: center; gap: .25rem; top: calc(50% - 8px); } .dmg b { font-size: .9rem; } }

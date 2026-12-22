@@ -17,11 +17,11 @@ const mv = (id, target = null, step = null) => ({ step, move: { id, target } });
 const run = (s, a = {}, b = {}) => E.resolveTurn(s, [a, b]);
 const text = o => o.events.map(e => e.text).join('\n');
 
-test('data: every creature has 7 real moves and there are 34 in total', () => {
+test('data: every creature has at least 4 real moves and there are 34 in total', () => {
   assert.equal(Object.keys(MOVES).length, 34);
   const used = new Set();
   for (const c of Object.values(CREATURES)) {
-    assert.equal(new Set(c.moves).size, 7, c.name);
+    assert.ok(c.moves.length >= 4 && new Set(c.moves).size === c.moves.length, c.name);
     c.moves.forEach(id => { assert.ok(MOVES[id], id); used.add(id); });
     assert.ok(ELEMENTS.includes(c.resist) && ELEMENTS.includes(c.weak));
   }
@@ -312,4 +312,11 @@ test('moves, steps and Maze stay inside the smaller field', () => {
   assert.deepEqual(E.stepOptions(s, E.get(s, '1-0')).sort(), [0, 4]);
   assert.ok(E.targetError(s, E.get(s, '0-0'), MOVES.hornStrike, { tiles: [2] }));
   assert.ok(!E.canBlock(s, 1, 2));
+});
+
+test('damage says whether the target was weak or resistant', () => {
+  const m = (a, move, target, b) => run(setup([[a, 0, [move]], ['griffin', 5]], [[b, 0], ['medusa', 5]]), { '0-0': mv(move, { tiles: target }) }).events.find(e => e.damage?.length).damage[0].mult;
+  assert.equal(m('minotaur', 'hornStrike', [0], 'dragon'), 1.5);
+  assert.equal(m('dragon', 'fireBreath', [0, 3], 'phoenix'), 0.5);
+  assert.equal(m('dragon', 'fireBreath', [0, 3], 'minotaur'), 1);
 });

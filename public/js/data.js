@@ -17,7 +17,7 @@ export const RULES = {
 
 const el = (Fire, Water, Earth, Sky, Light, Dark) => ({ Fire, Water, Earth, Sky, Light, Dark });
 
-// moves: all seven the creature can equip. The first four are the starting set.
+// moves: everything the creature can equip, 4 or more. Creatures can have different amounts. The first four are the starting set.
 export const CREATURES = {
   dragon: { name: 'Dragon', cost: 5, hp: 360, def: 120, spd: 85, el: el(130, 40, 80, 105, 40, 85), resist: 'Fire', weak: 'Earth',
     ability: { name: 'Hoard', text: 'Gains 10% damage each turn it stays on the same square, up to 30%. Moving loses the bonus.' },
