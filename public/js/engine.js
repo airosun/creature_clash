@@ -13,6 +13,9 @@ export const neighbors = p => {
   return out;
 };
 const ALL = [0, 1, 2, 3, 4, 5];
+// Once it is one creature against one, an outer lane closes on both sides (s.closed = 0 or 2).
+export const isOpen = (s, q) => s?.closed == null || laneOf(q) !== s.closed;
+export const openSquares = s => ALL.filter(q => isOpen(s, q));
 const clone = x => structuredClone(x);
 
 /* ---------- setup ---------- */
@@ -44,7 +47,7 @@ export function createBattle(teams, seed = (Math.random() * 2 ** 32) >>> 0) {
       hoard: 0, gaze: 0, reborn: false,
     }))),
     tiles: [0, 1].map(() => ALL.map(() => ({ fire: null, puddle: null, block: null }))),
-    pending: [[], []],
+    pending: [[], []], closed: null,
   };
 }
 
@@ -111,7 +114,15 @@ export function hitDamage(s, atk, def, move, power = move.power) {
 export const powerOf = (s, c, move) => (move.ascendPower && has(s, c, 'ascend') ? move.ascendPower : move.power);
 
 // Every legal set of squares for a move the player aims with one tap. null = aimed another way.
-export function patternOptions(move) {
+// With a lane closed, shapes lose their squares there, and leftovers of a bigger shape are dropped.
+export function patternOptions(move, s = null) {
+  const full = basePattern(move);
+  if (!full || s?.closed == null) return full;
+  const cut = full.map(o => o.filter(q => isOpen(s, q))).filter(o => o.length);
+  const inside = (a, b) => a.every(q => b.includes(q));
+  return cut.filter((a, i) => !cut.some((b, j) => i !== j && inside(a, b) && (b.length > a.length || j < i)));
+}
+function basePattern(move) {
   switch (move.pattern) {
     case 'single': return (move.melee ? [0, 1, 2] : ALL).map(p => [p]);
     case 'lane': return [0, 1, 2].map(l => [l, l + 3]);
@@ -124,12 +135,12 @@ export function patternOptions(move) {
     default: return null;
   }
 }
-export const needsTarget = move => ['three', 'maze', 'copy', 'enemy'].includes(move.pattern) || (patternOptions(move)?.length > 1);
+export const needsTarget = (move, s = null) => ['three', 'maze', 'copy', 'enemy'].includes(move.pattern) || (patternOptions(move, s)?.length > 1);
 
 // Can this open square be blocked without sealing an enemy in?
 export function canBlock(s, side, pos, extra = []) {
-  if (at(s, side, pos) || tileOn(s, side, pos, 'block') || extra.includes(pos)) return false;
-  const shut = q => q === pos || extra.includes(q) || tileOn(s, side, q, 'block') || !!at(s, side, q);
+  if (!isOpen(s, pos) || at(s, side, pos) || tileOn(s, side, pos, 'block') || extra.includes(pos)) return false;
+  const shut = q => !isOpen(s, q) || q === pos || extra.includes(q) || tileOn(s, side, q, 'block') || !!at(s, side, q);
   return active(s, side).every(c => neighbors(c.pos).some(q => !shut(q)));
 }
 
@@ -137,6 +148,7 @@ export function stepOptions(s, c, allyOrder = {}) {
   if (!canStep(s, c)) return [];
   const ally = active(s, c.owner).find(a => a !== c);
   return neighbors(c.pos).filter(q => {
+    if (!isOpen(s, q)) return false;
     if (tileOn(s, c.owner, q, 'block') && !has(s, c, 'ascend')) return false;
     if (!ally) return true;
     if (allyOrder.step === q) return false;                         // ally is already heading there
@@ -152,18 +164,19 @@ export function stepOptions(s, c, allyOrder = {}) {
 // target: { tiles: [...] } for squares, plus { to } for Abyss, or { uid } for a creature.
 
 export function targetError(s, c, move, t) {
-  const opts = patternOptions(move);
+  const opts = patternOptions(move, s);
+  const ok = q => ALL.includes(q) && isOpen(s, q);
   const foe = 1 - c.owner;
   if (opts) {
     const key = [...(t?.tiles || [])].sort().join();
     if (!opts.some(o => o.join() === key)) return `Choose where to aim ${move.name}.`;
     if (move.reposition) {
-      if (!ALL.includes(t.to) || t.to === t.tiles[0]) return `Choose where ${move.name} sends the creature.`;
+      if (!ok(t.to) || t.to === t.tiles[0]) return `Choose where ${move.name} sends the creature.`;
     }
     return null;
   }
-  if (move.pattern === 'three') return t?.tiles?.length === 3 && t.tiles.every(p => ALL.includes(p)) ? null : `Aim all 3 hits of ${move.name}.`;
-  if (move.pattern === 'maze') return [1, 2].includes(t?.tiles?.length) && new Set(t.tiles).size === t.tiles.length && t.tiles.every(p => ALL.includes(p)) ? null : `Choose at least 1 square for ${move.name}.`;
+  if (move.pattern === 'three') return t?.tiles?.length === 3 && t.tiles.every(ok) ? null : `Aim all 3 hits of ${move.name}.`;
+  if (move.pattern === 'maze') return [1, 2].includes(t?.tiles?.length) && new Set(t.tiles).size === t.tiles.length && t.tiles.every(ok) ? null : `Choose at least 1 square for ${move.name}.`;
   if (move.pattern === 'enemy') return active(s, foe).some(e => e.uid === t?.uid) ? null : `Choose a target for ${move.name}.`;
   if (move.pattern === 'copy') return t?.uid !== c.uid && [...active(s, 0), ...active(s, 1)].some(e => e.uid === t?.uid) ? null : `Choose a creature for ${move.name} to copy.`;
   return null;
@@ -196,7 +209,20 @@ export function ordersError(s, p, orders) {
 
 /* ---------- resolving a turn ---------- */
 
-const view = s => ({ turn: s.turn, creatures: clone(s.creatures), tiles: clone(s.tiles) });
+// One creature left on each side: close an outer lane so nobody can dodge forever.
+// An empty lane closes if there is one. Otherwise a random side closes and whoever is there moves inward.
+function shrink(s, events) {
+  const left = [0, 1].map(p => s.creatures.filter(c => c.owner === p && !c.ko));
+  if (s.closed != null || left.some(l => l.length !== 1)) return;
+  const pair = left.flat(), empty = [0, 2].filter(l => pair.every(c => laneOf(c.pos) !== l));
+  const from = empty.length ? empty : [0, 2];
+  s.closed = from[Math.floor(rand(s) * from.length)];
+  for (const side of s.tiles) for (const [q, t] of side.entries()) { t.block = null; if (!isOpen(s, q)) t.fire = t.puddle = null; }
+  for (const c of pair) if (!isOpen(s, c.pos)) c.pos = rowOf(c.pos) * 3 + 1;
+  events.push({ text: 'One creature is left on each side. The battlefield shrinks to 2 by 2.', kind: 'shrink', tiles: [], view: view(s) });
+}
+
+const view = s => ({ turn: s.turn, closed: s.closed, creatures: clone(s.creatures), tiles: clone(s.tiles) });
 
 function setFx(s, c, key, turns, extra = {}, delay = 0) {
   const from = has(s, c, key) ? c.fx[key].from : s.turn + delay;   // a repeat extends, it never leaves a gap
@@ -331,7 +357,7 @@ export function resolveTurn(state, orders) {
 
   function attack(c, mv, target) {
     const foe = 1 - c.owner;
-    let tiles = mv.pattern === 'random3' ? sample(s, ALL, 3) : [...target.tiles];
+    let tiles = mv.pattern === 'random3' ? sample(s, openSquares(s), 3) : [...target.tiles];
     let note = '';
     if (mv.melee && !active(s, foe).some(e => rowOf(e.pos) === 0)) { tiles = tiles.map(p => p + 3); note = ' The front row is empty, so it reaches the back.'; }
     const power = powerOf(s, c, mv);
@@ -391,7 +417,7 @@ export function resolveTurn(state, orders) {
       const lines = who.map(a => { const g = Math.min(amount, a.max - a.hp); a.hp += g; return `${nameOf(a)} recovers ${g}.`; });
       ev(`${used} ${lines.join(' ')}`, { side: c.owner, tiles: who.map(a => a.pos), kind: 'heal', actor: c.uid });
     } else if (mv.id === 'downpour') {
-      for (const p of [0, 1]) for (const q of sample(s, ALL, 2)) {
+      for (const p of [0, 1]) for (const q of sample(s, openSquares(s), 2)) {
         const t = s.tiles[p][q];
         t.puddle = { until: s.turn + 2 };
         if (t.fire && !t.fire.hell) t.fire = null;
@@ -448,6 +474,7 @@ export function resolveTurn(state, orders) {
     s.turn++;
     for (const p of [0, 1]) s.pending[p] = s.pending[p].slice(0, reserve(s, p).length);
     s.phase = s.pending[0].length + s.pending[1].length ? 'replace' : 'plan';
+    if (s.phase === 'plan') shrink(s, events);
   }
   if (events.length > lastMove) slot('end', null, { at: lastMove });
   return { state: s, events, timeline };
@@ -469,6 +496,7 @@ export function resolveReplacements(state, picks) {
     s.pending[p] = [];
   }
   s.phase = 'plan';
+  shrink(s, events);
   return { state: s, events };
 }
 

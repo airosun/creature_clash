@@ -33,7 +33,7 @@ function danger(s, c, pos) {
     const est = pool.map(id => {
       const mv = MOVES[id];
       if (mv.melee && E.rowOf(pos) === 1 && frontHeld) return 0;
-      const opts = E.patternOptions(mv);
+      const opts = E.patternOptions(mv, s);
       const chance = opts ? opts.filter(o => o.includes(pos) || (mv.melee && o.includes(pos - 3))).length / opts.length : 0.5;
       return Math.min(1, chance * (pos === c.pos ? 1.3 : 1)) * mv.hits * E.hitDamage(s, e, here, mv);
     });
@@ -78,16 +78,16 @@ export function botOrders(s, p, r = Math.random) {
     if (ally && orders[ally.uid]?.step === c.pos && o.step == null && !E.canStep(s, c)) delete orders[ally.uid].step;
     let best = -1;
     for (const id of c.moves.filter(id => E.canUse(s, c, id))) {
-      const mv = MOVES[id], opts = E.patternOptions(mv);
+      const mv = MOVES[id], opts = E.patternOptions(mv, s);
       let cands = [];
-      if (opts) cands = opts.map(tiles => ({ target: { tiles, ...(mv.reposition ? { to: pick(r, [0, 1, 2, 3, 4, 5].filter(q => q !== tiles[0])) } : {}) }, v: squareScore(s, c, mv, tiles) }));
-      else if (mv.pattern === 'random3') cands = [{ target: null, v: squareScore(s, c, mv, [0, 1, 2, 3, 4, 5]) / 2 }];
-      else if (mv.pattern === 'three') for (let q = 0; q < 6; q++) cands.push({ target: { tiles: [q, q, q] }, v: squareScore(s, c, mv, [q, q, q]) });
+      if (opts) cands = opts.map(tiles => ({ target: { tiles, ...(mv.reposition ? { to: pick(r, E.openSquares(s).filter(q => q !== tiles[0])) } : {}) }, v: squareScore(s, c, mv, tiles) }));
+      else if (mv.pattern === 'random3') cands = [{ target: null, v: squareScore(s, c, mv, E.openSquares(s)) / 2 }];
+      else if (mv.pattern === 'three') for (const q of E.openSquares(s)) cands.push({ target: { tiles: [q, q, q] }, v: squareScore(s, c, mv, [q, q, q]) });
       else {
         let target = null;
         if (mv.pattern === 'enemy') target = { uid: pick(r, foes).uid };
         if (mv.pattern === 'copy') target = { uid: pick(r, [...foes, ...E.active(s, p).filter(a => a !== c)]).uid };
-        if (mv.pattern === 'maze') { const a = pick(r, [0, 1, 2, 3, 4, 5]); target = { tiles: [a, pick(r, [0, 1, 2, 3, 4, 5].filter(q => q !== a))] }; }
+        if (mv.pattern === 'maze') { const a = pick(r, E.openSquares(s)); target = { tiles: [a, pick(r, E.openSquares(s).filter(q => q !== a))] }; }
         let v = BASE[id];
         if (id === 'healingGlow') v = E.active(s, p).reduce((x, a) => x + Math.min(65, a.max - a.hp), 0) * 0.7;
         cands = [{ target, v }];

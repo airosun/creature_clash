@@ -232,8 +232,8 @@ test('CPU: plays legal orders and beats random play', async () => {
   const dumb = (s, p) => {
     const o = {};
     for (const c of E.active(s, p)) {
-      const ids = c.moves.filter(id => E.canUse(s, c, id) && E.patternOptions(MOVES[id]) && !MOVES[id].reposition);
-      const id = ids[Math.floor(r() * ids.length)], opts = id && E.patternOptions(MOVES[id]);
+      const ids = c.moves.filter(id => E.canUse(s, c, id) && E.patternOptions(MOVES[id], s) && !MOVES[id].reposition);
+      const id = ids[Math.floor(r() * ids.length)], opts = id && E.patternOptions(MOVES[id], s);
       o[c.uid] = { step: null, move: id ? { id, target: { tiles: opts[Math.floor(r() * opts.length)] } } : null };
     }
     return o;
@@ -268,4 +268,48 @@ test('timeline lists actors in the order they act', () => {
 test('every move has an animation', async () => {
   const { hasAnimation } = await import('../public/js/anim.js');
   for (const id of Object.keys(MOVES)) assert.ok(hasAnimation(id), id);
+});
+
+const duel = (a, b, seed = 1) => {   // one creature left on each side
+  const s = setup([a, ['kraken', a[1] === 5 ? 4 : 5]], [b, ['kraken', b[1] === 5 ? 4 : 5]], seed);
+  s.creatures.forEach(c => { if (!c.uid.endsWith('-0')) { c.ko = true; c.pos = null; c.hp = 0; } });
+  return s;
+};
+test('the field shrinks to 2 by 2 at one against one, closing an empty lane', () => {
+  const o = run(duel(['unicorn', 0], ['minotaur', 1]));
+  assert.equal(o.state.closed, 2);
+  assert.equal(o.events.at(-1).kind, 'shrink');
+  assert.deepEqual(E.openSquares(o.state), [0, 1, 3, 4]);
+  assert.ok(!run(o.state).events.some(e => e.kind === 'shrink'));
+  assert.equal(run(setup([['unicorn', 0], ['griffin', 5]], [['minotaur', 1], ['medusa', 5]])).state.closed, null);
+});
+test('a creature in the closing lane moves inward', () => {
+  for (let seed = 0; seed < 8; seed++) {
+    const { state: s } = run(duel(['unicorn', 0], ['minotaur', 5], seed));
+    assert.ok([0, 2].includes(s.closed));
+    for (const c of s.creatures.filter(c => !c.ko)) assert.ok(E.isOpen(s, c.pos));
+    assert.equal(E.rowOf(E.get(s, '1-0').pos), 1);
+  }
+});
+test('it also shrinks after the last reserve comes in', () => {
+  const s = duel(['unicorn', 0], ['minotaur', 1]);
+  Object.assign(s.creatures.find(c => c.uid === '1-2'), { ko: false, hp: 50 });
+  E.get(s, '1-0').hp = 1;
+  const o = run(s, { '0-0': mv('hornStrike', { tiles: [1] }) });
+  assert.equal(o.state.phase, 'replace'); assert.equal(o.state.closed, null);
+  const r = E.resolveReplacements(o.state, [[], ['1-2']]);
+  assert.equal(r.state.closed, 2);
+});
+test('moves, steps and Maze stay inside the smaller field', () => {
+  const { state: s } = run(duel(['unicorn', 0], ['minotaur', 1]));
+  for (const m of Object.values(MOVES)) for (const o of E.patternOptions(m, s) || []) { assert.ok(o.length); o.forEach(q => assert.ok(E.isOpen(s, q), m.id)); }
+  const opts = id => E.patternOptions(MOVES[id], s);
+  assert.deepEqual(opts('pounce'), [[0, 1, 3, 4]]);
+  assert.deepEqual(opts('charge'), [[0, 3], [1, 4]]);
+  assert.deepEqual(opts('windScythe'), [[0, 4], [1, 3]]);
+  assert.deepEqual(opts('clawStrike'), [[0, 1]]);
+  assert.deepEqual(opts('monstrousStrike'), [[0, 1, 4]]);
+  assert.deepEqual(E.stepOptions(s, E.get(s, '1-0')).sort(), [0, 4]);
+  assert.ok(E.targetError(s, E.get(s, '0-0'), MOVES.hornStrike, { tiles: [2] }));
+  assert.ok(!E.canBlock(s, 1, 2));
 });

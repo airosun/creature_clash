@@ -115,8 +115,8 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(680px, 94vw); max-
 .frieze span { background: var(--floor); aspect-ratio: 1.3; display: grid; place-items: center; font-size: clamp(3rem, 12vw, 6rem); }
 
 /* playback: turn order, captions and effects */
-.order { list-style: none; margin: 0 0 1rem; padding: 6px 3px; display: flex; gap: .5rem; overflow-x: auto; position: relative; }
-.ord { --o: var(--soft); position: relative; flex: 1 0 104px; max-width: 170px; display: grid; justify-items: center; padding: .4rem .3rem .35rem; background: var(--slab); border: 1.5px solid var(--line); border-top: 7px solid var(--o); line-height: 1.2; text-align: center; font-size: .88rem; }
+.order { list-style: none; margin: 0 0 1rem; padding: 6px 3px; display: flex; gap: .5rem; position: relative; }
+.ord { --o: var(--soft); position: relative; flex: 1 1 0; min-width: 0; max-width: 170px; display: grid; justify-items: center; padding: .4rem .3rem .35rem; background: var(--slab); border: 1.5px solid var(--line); border-top: 7px solid var(--o); line-height: 1.2; text-align: center; font-size: .88rem; }
 .ord.s0 { --o: var(--blue); background: var(--slab); } .ord.s1 { --o: var(--red); background: var(--slab); } .ord b { font: 700 1.1rem/1.1 Grenze, serif; }
 .o-ic { font-size: 2.3rem; line-height: 1; } .ord .num { position: absolute; left: 4px; top: 4px; }
 .ord.now { outline: 4px solid var(--gold); background: #fff; } .ord.past { opacity: .62; } .ord.out { opacity: .55; } .ord.out b { text-decoration: line-through; }
@@ -130,9 +130,90 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(680px, 94vw); max-
 .fxlayer .c-Fire { color: #e2592c; } .fxlayer .c-hell .icon { color: #8a1fa0; } .c-Sky { color: var(--Sky); } .c-Light { color: #e2ac2b; } .c-Dark { color: var(--Dark); } .c-wall { color: #2f3a41; }
 .actor { box-shadow: inset 0 0 0 5px var(--gold), inset 0 0 0 7px var(--ink); }
 .aloft > .fig { top: -3%; filter: drop-shadow(0 13px 2px #17212b66); } .under > .fig { opacity: .3; }
-@media (max-width: 760px) {
-  .order { gap: .3rem; margin-bottom: .5rem; } .ord { flex-basis: 78px; padding: .25rem .1rem; font-size: .75rem; } .ord b { font-size: .95rem; } .o-ic { font-size: 1.7rem; }
-  .caption { font-size: 1.15rem; } .playback { padding-bottom: 4.5rem; }
-  .controls { position: fixed; z-index: 8; left: 0; right: 0; bottom: 0; padding: .5rem .8rem; background: var(--stone); border-top: 1.5px solid var(--line); flex-wrap: nowrap; } .controls button { flex: 1; padding: .5rem .3rem; }
-}
 .plate { align-items: center; } .playback .panel h2 { margin-bottom: .6rem; }
+
+/* ---------- battle screens always fit the window ---------- */
+.fit { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+.fit footer { display: none; }
+.fit .top { width: 100%; padding-block: .3rem; }
+.fit main { flex: 1; min-height: 0; width: 100%; padding-bottom: .7rem; }
+.fit .battle { height: 100%; grid-template-rows: minmax(0, 1fr); align-items: stretch; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+.fit .playback { height: 100%; display: flex; flex-direction: column; } .fit .playback .battle { flex: 1; min-height: 0; height: auto; }
+.fit .order { flex: none; margin-bottom: .6rem; }
+.fit .field, .fit .panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.fit #p-board { flex: 1; min-height: 0; }
+.fit .board { max-width: 600px; max-height: 760px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; }
+.fit .field > .board { flex: 1; min-height: 0; }
+.fit .grid-side { flex: 1; min-height: 0; grid-template-rows: repeat(2, minmax(0, 1fr)); padding: 11px; }
+.fit .grid-side.two { grid-template-columns: repeat(2, 1fr); width: 68%; margin-inline: auto; }
+.fit .grid-side + .grid-side { margin-top: 8px; }
+.fit .sq { aspect-ratio: auto; width: 100%; height: 100%; }
+.fit .strip { flex: none; margin: .3rem 0; } .fit .chip { min-height: 34px; padding-block: 0; }
+.fit .caption { flex: none; width: 100%; max-width: 600px; height: 3.4rem; min-height: 0; overflow: hidden; }
+.ord b, .ord > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fit .log { flex: 1; min-height: 0; max-height: none; }
+.fit .panel > * { flex: none; } .fit .panel > .log { flex: 1; }
+.fit .panel { gap: .6rem; } .fit .panel h2, .fit .panel h3, .fit .tabs, .fit .aimbox, .fit .panel p { margin: 0; }
+.fit .aimbox { flex: 0 1 auto; min-height: 5.6rem; overflow: auto; display: grid; gap: .15rem; align-content: start; } .fit .pre { margin: 0; }
+.actions { display: flex; gap: .5rem; } .actions button { flex: 1; min-width: 0; } .actions .alt { display: flex; align-items: center; justify-content: center; gap: .4rem; font-size: .9rem; padding: .3rem .5rem; } .actions .alt .icon { font-size: 1.7rem; } .actions .main { flex: 1.3; font-size: 1.1rem; }
+
+/* phones held upright: board on top, orders underneath */
+@media (max-width: 760px) and (orientation: portrait) {
+  .fit .top { padding: .1rem .6rem; } .fit .top button { min-height: 36px; padding-block: .2rem; font-size: .9rem; } .fit h1 { font-size: 1.15rem; }
+  .fit main { padding: 0 .5rem .5rem; }
+  .fit .battle { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: .4rem; }
+  .fit .playback .panel h2, .fit .playback .log, .fit .plan h2, .fit .plan .strip.own { display: none; }
+  .fit .panel { gap: .35rem; } .fit .grid-side { padding: 7px; gap: 4px; } .fit .grid-side + .grid-side { margin-top: 5px; }
+  .fit .strip { margin: .15rem 0; } .fit .strip > span { font-size: 1rem; } .fit .chip { min-height: 30px; font-size: .82rem; } .fit .chip .icon { font-size: 1.2rem; }
+  .fit .caption { font-size: 1.02rem; height: 3.95rem; line-height: 1.25; } .fit .order { gap: 3px; margin-bottom: .3rem; padding: 4px; }
+  .fit .ord { padding: 2px 1px; font-size: .75rem; border-top-width: 5px; min-height: 58px; align-content: center; } .fit .o-ic { font-size: 1.6rem; } .fit .ord b { display: none; } .fit .ord .num { left: 1px; top: 1px; font-size: .75rem; margin: 0; }
+  .fit .ord.now { flex-grow: 1.9; } .fit .ord:not(.now) > span:last-child { display: none; }
+  .fit .tabs { gap: .35rem; } .fit .tabs button { padding: .15rem .5rem; } .fit .tabs .icon { font-size: 1.7rem; } .fit .tabs span span { font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .fit .tabs button > span { min-width: 0; line-height: 1.15; }
+  .fit .battle .moves { grid-template-columns: 1fr 1fr; gap: .35rem; } .fit .battle .mv { grid-template-columns: 30px 1fr; gap: 0 .4rem; padding: .25rem .4rem; min-height: 0; }
+  .fit .battle .mv .pat { width: 30px; } .fit .battle .mv b { font-size: 1.05rem; } .fit .battle .mv-sub { font-size: .78rem; line-height: 1.25; } .fit .m-pat { display: none; } .fit .battle .mv-main { gap: 0; }
+  .fit .aimbox { font-size: .84rem; line-height: 1.25; height: 4.6rem; min-height: 0; padding-left: .5rem; }
+  .fit .actions { gap: .35rem; } .fit .actions .alt { font-size: .78rem; line-height: 1.1; padding: .1rem .25rem; } .fit .actions .alt .icon { font-size: 1.4rem; }
+  .fit .controls { flex-wrap: nowrap; gap: .35rem; } .fit .controls button { flex: 1; padding: .3rem .2rem; white-space: nowrap; font-size: .92rem; }
+  .fit .panel > .log.full { flex: none; height: 24dvh; }
+}
+/* short windows, including phones held sideways */
+@media (max-height: 640px) and (min-width: 561px) and (orientation: landscape) {
+  .fit .top button { min-height: 34px; padding-block: 0; } .fit h1 { font-size: 1.2rem; } .fit .battle { gap: 1rem; } .fit main { padding: 0 .8rem .4rem; }
+  .fit .plan h2 { display: none; } .fit .panel { gap: .35rem; } .fit .panel h2 { font-size: 1.2rem; margin: 0; }
+  .fit .grid-side { padding: 5px; gap: 3px; } .fit .grid-side + .grid-side { margin-top: 4px; } .fit .strip { margin: 1px 0; } .fit .strip > span { font-size: .95rem; } .fit .chip { min-height: 26px; font-size: .8rem; } .fit .chip .icon { font-size: 1.1rem; }
+  .fit .tabs button { padding: .1rem .5rem; min-height: 38px; } .fit .tabs .icon { font-size: 1.5rem; } .fit .tabs span span { font-size: .78rem; } .fit .tabs button > span { line-height: 1.1; }
+  .fit .battle .mv { grid-template-columns: 28px 1fr; padding: .15rem .4rem; min-height: 0; gap: 0 .4rem; } .fit .battle .mv .pat { width: 28px; } .fit .battle .mv b { font-size: 1rem; } .fit .battle .mv-sub { font-size: .76rem; line-height: 1.2; } .fit .m-pat { display: none; } .fit .battle .mv-main { gap: 0; } .fit .battle .moves { grid-template-columns: 1fr 1fr; gap: .3rem; }
+  .fit .aimbox { font-size: .82rem; line-height: 1.25; min-height: 2.6rem; } .fit .actions button { min-height: 40px; padding-block: 0; }
+  .fit .caption { display: none; } .fit .order { margin-bottom: .2rem; padding: 3px; }
+  .fit .ord { grid-template-columns: auto 1fr; justify-items: start; column-gap: .3rem; padding: 1px 4px 1px 22px; border-top-width: 4px; font-size: .74rem; } .fit .o-ic { font-size: 1.4rem; grid-row: span 2; align-self: center; } .fit .ord b { font-size: .88rem; } .fit .ord .num { left: 1px; top: 1px; font-size: .72rem; margin: 0; }
+}
+@media (max-height: 460px) and (orientation: landscape) { .fit .plate { font-size: .7rem; padding: 0 3px 2px; line-height: 1.1; } .fit .hp { height: 4px; } .fit .num.n0, .fit .num.n1 { font-size: .68rem; } }
+@media (max-height: 640px) and (orientation: portrait) { .fit .plate { font-size: .72rem; padding: 0 3px 2px; line-height: 1.15; } .fit .hp { height: 4px; } }
+.fit .panel > .aimbox { flex: 0 1 auto; } .fxlayer { overflow: hidden; }
+.fit .caption { font-size: 1.3rem; }
+@media (max-width: 760px) and (orientation: portrait) { .fit .caption { font-size: 1.02rem; } }
+@media (max-height: 640px) and (min-width: 561px) and (orientation: landscape) { .fit .caption { font-size: 1rem; } .fit .panel > .aimbox { min-height: 2.6rem; } }
+@media (max-height: 420px) and (orientation: landscape) { .fit .tabs button { min-height: 32px; } .fit .tabs span span { display: none; } .fit .actions button { min-height: 36px; } }
+
+/* squares adapt to their own height: on short ones the plate becomes one thin line */
+.short { display: none; }
+.fit .sq, .fx.token { container-type: size; }
+.fit .plate { height: 32px; padding: 1px 5px 4px; align-content: center; } .fit .fig, .fx.token > .fig { top: 3px; height: calc(100% - 38px); width: 90%; }
+.fit .aloft > .fig { top: 0; }
+@container (max-height: 65.9px) {
+  .fit .plate { height: 16px; padding: 0 3px; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 4px; font-size: .75rem; line-height: 16px; }
+  .fit .plate .nt { display: none; } .fit .plate .hpn { grid-area: 1 / 3; } .fit .plate .hp { grid-area: 1 / 2; height: 6px; }
+  .fit .plate .num { font-size: .7rem; margin: 0; } .fit .fig, .fx.token > .fig { top: 2px; height: calc(100% - 20px); }
+  .dmg { font-size: 1.7rem; -webkit-text-stroke-width: 4px; } .badge { font-size: .72rem; padding: 0 5px; } .fxn { font-size: .65rem; top: 1px; right: 1px; padding: 0 3px; } .terrain { font-size: 1rem; }
+}
+@media (max-width: 760px) and (orientation: portrait) { .fit .battle .mv .el-n { display: none; } }
+@media (max-height: 640px) and (min-width: 561px) and (orientation: landscape) { .fit .battle .mv .el-n { display: none; } .fit .controls button { padding-inline: .5rem; } .fit .actions .alt span { white-space: nowrap; font-size: .76rem; } }
+@media (max-height: 600px) and (max-width: 760px) and (orientation: portrait) {
+  .fit .m-cd { display: none; } .short { display: inline; } .fit .aimbox { height: 3.75rem; font-size: .8rem; line-height: 1.2; } .fit .actions button { min-height: 40px; } .fit .tabs button { min-height: 38px; } .fit .caption { height: 2.7rem; font-size: .95rem; } .fit .ord { min-height: 46px; } .fit .panel > .log.full { display: none; }
+}
+@media (max-height: 460px) and (orientation: landscape) { .fit .m-cd { display: none; } .short { display: inline; } }
+.actions .alt span { white-space: nowrap; line-height: 1.1; text-align: left; }
+.fit .caption { text-wrap: pretty; }
+@media (max-width: 720px) and (orientation: landscape) { .fit .actions { gap: .25rem; } .fit .actions .alt { padding: 0 .15rem; gap: .2rem; } .fit .actions .alt .icon { font-size: 1.1rem; margin: 0; } .fit .actions .alt span { font-size: .68rem; } .fit .actions .main { font-size: 1rem; padding-inline: .3rem; } }
+.fit .tabs, .fit .battle .moves { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fit .tabs button > span { min-width: 0; } .fit .tabs span span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 721px) and (max-width: 1100px) { .fit .actions .alt { padding: .2rem .25rem; gap: .3rem; font-size: .8rem; } .fit .actions .alt .icon { margin: 0; font-size: 1.4rem; } }

@@ -43,6 +43,7 @@ Rules the original design left open, and what the prototype does:
 - Treasure Guard reduces damage by 25%.
 - Labyrinth lowers Speed by 15% for the current and next turn.
 - Speed ties are broken at random.
+- At one creature against one, an outer lane closes on both sides and the field becomes 2 by 2. An empty lane closes first. A creature in the closing lane moves inward.
 
 ## Credits
 

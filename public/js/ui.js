@@ -7,7 +7,7 @@ import { botOrders, botReplacements, randomTeam } from './bot.js';
 const $ = s => document.querySelector(s);
 const app = $('#app'), dlg = $('#dlg');
 const ALL = [0, 1, 2, 3, 4, 5];
-const SQUARE = ['front left', 'front middle', 'front right', 'back left', 'back middle', 'back right'];
+const SQUARES = ['front left', 'front middle', 'front right', 'back left', 'back middle', 'back right'];
 const P = p => (G.cpu ? ['You', 'CPU'][p] : `Player ${p + 1}`);
 const whose = p => (G.cpu ? ['Your', "The CPU's"][p] : `Player ${p + 1}'s`);
 // The engine writes "Player 1" and "Player 2". Against the CPU, say it the way you would.
@@ -15,6 +15,8 @@ const say = x => (!G.cpu ? x : x.replace(/Player ([12])(?:: |'s )/g, (m, n, at) 
   const start = at === 0 || /[.] $/.test(x.slice(0, at));
   return n === '1' ? (start ? 'Your ' : 'your ') : start ? "The CPU's " : "the CPU's ";
 }));
+// With a lane closed there is no middle, so name squares by what is left.
+const squareName = (q, s = G.state) => (s?.closed == null ? SQUARES[q] : `${E.rowOf(q) ? 'back' : 'front'} ${q % 3 === (s.closed === 0 ? 1 : 0) ? 'left' : 'right'}`);
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('cc-' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('cc-' + k, JSON.stringify(v)); } catch { /* storage is optional */ } },
@@ -46,16 +48,16 @@ root.setProperty('--blue-cubes', mosaic([215, 58, 36], 12));
 root.setProperty('--red-cubes', mosaic([338, 56, 31], 12));
 
 /* ---------- small pieces ---------- */
-const elTag = (e, label = e) => `<span class="el el-${e}">${icon(e)}${label}</span>`;
-const patIcon = mv => {
-  const opts = E.patternOptions(mv);
-  const on = opts ? opts[0] : { three: [0, 2, 4], maze: [1, 3], random3: [1, 3, 5] }[mv.pattern];
+const elTag = (e, label = e) => `<span class="el el-${e}">${icon(e)}<span class="el-n">${label}</span></span>`;
+const patIcon = (mv, s) => {
+  const opts = E.patternOptions(mv, s);
+  const on = opts ? opts[0] : { three: [0, 1, 4], maze: [1, 3], random3: [1, 3, 4] }[mv.pattern];
   if (!on) return '<span class="pat"></span>';
-  return `<svg class="pat" viewBox="0 0 34 23" aria-hidden="true">${[3, 4, 5, 0, 1, 2].map((q, i) => `<rect x="${(i % 3) * 11 + 1}" y="${(i / 3 | 0) * 11 + 1}" width="10" height="10" class="${on.includes(q) ? 'on' : ''}"/>`).join('')}</svg>`;
+  return `<svg class="pat" viewBox="0 0 34 23" aria-hidden="true">${[3, 4, 5, 0, 1, 2].map((q, i) => !E.isOpen(s, q) ? '' : `<rect x="${(i % 3) * 11 + 1}" y="${(i / 3 | 0) * 11 + 1}" width="10" height="10" class="${on.includes(q) ? 'on' : ''}"/>`).join('')}</svg>`;
 };
 const powerText = mv => (!mv.power ? 'No damage' : mv.pattern === 'three' ? `${mv.power} x 3 power` : mv.hits > 1 ? `${mv.power} x ${mv.hits} power` : `${mv.power} power`);
 const cdText = mv => (mv.cd ? `${mv.cd}-turn cooldown` : 'No cooldown');
-const moveBody = (mv, note = '') => `${patIcon(mv)}<span class="mv-main"><b>${mv.name}</b><span class="mv-sub">${elTag(mv.element)} <span>${powerText(mv)}</span></span><span class="mv-sub">${PATTERN_TEXT[mv.pattern]}${mv.melee ? ', melee' : ''}. ${note || cdText(mv)}</span></span>`;
+const moveBody = (mv, note = '', s = null) => `${patIcon(mv, s)}<span class="mv-main"><b>${mv.name}</b><span class="mv-sub">${elTag(mv.element)} <span>${powerText(mv)}</span></span><span class="mv-sub"><span class="m-pat">${PATTERN_TEXT[mv.pattern]}${mv.melee ? ', melee' : ''}.</span> <span class="${note ? '' : 'm-cd'}">${note || cdText(mv)}</span></span></span>`;
 
 function statBlock(c) {
   return `<dl class="stats"><div><dt>HP</dt><dd>${c.hp}</dd></div><div><dt>Defense</dt><dd>${c.def}</dd></div><div><dt>Speed</dt><dd>${c.spd}</dd></div></dl>
@@ -94,7 +96,7 @@ function setupScreen() {
     <ul class="slots">${[0, 1, 2, 3].map(i => t[i] ? `<li><button type="button" data-act="focus" data-id="${t[i].id}" data-k="s-${i}" class="${t[i].id === G.focus ? 'focus' : ''}">${icon(t[i].id)}<span>${CREATURES[t[i].id].name}</span></button></li>` : '<li class="empty">Open</li>').join('')}</ul>
     <h3>Starting squares</h3>
     <p class="hint">${mine ? `Tap a square to place ${f.name}. Tap ${f.name} to move it to reserve.` : 'Two creatures start on the grid. The other two wait in reserve.'}</p>
-    <div class="board mini"><div class="grid-side s${G.p}">${ALL.map(q => { const c = t.find(x => x.pos === q); return `<button type="button" class="sq" data-act="place" data-q="${q}" data-k="p-${q}" aria-label="${SQUARE[q]}${c ? ', ' + CREATURES[c.id].name : ''}">${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
+    <div class="board mini"><div class="grid-side s${G.p}">${ALL.map(q => { const c = t.find(x => x.pos === q); return `<button type="button" class="sq" data-act="place" data-q="${q}" data-k="p-${q}" aria-label="${SQUARES[q]}${c ? ', ' + CREATURES[c.id].name : ''}">${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
       <p class="rowlabel">Top row is the front</p></div>
     <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${G.cpu ? 'Start battle' : 'Lock in team'}</button>
     ${err ? `<p class="hint">${err}</p>` : ''}
@@ -112,19 +114,19 @@ function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = 
     const terrain = [t.fire && (t.fire.hell ? 'hell fire' : 'fire'), t.puddle && 'puddle', t.block && 'blocked'].filter(Boolean);
     const dmg = c && damage.find(d => d.uid === c.uid);
     return `<button type="button" class="sq ${mark.cls || ''} ${t.fire ? (t.fire.hell ? 'hell' : 'fire') : ''} ${t.puddle ? 'wet' : ''} ${t.block ? 'block' : ''} ${c && c.uid === sel ? 'sel' : ''} ${c && c.uid === actor ? 'actor' : ''} ${c?.fx.ascend ? 'aloft' : ''} ${c?.fx.submerged ? 'under' : ''}" data-act="${act}" data-p="${p}" data-q="${q}" data-k="t-${p}-${q}"
-      aria-label="${whose(p)} ${SQUARE[q]} square${c ? `, ${E.nameOf(c)}, ${c.hp} of ${c.max} HP` : ''}${terrain.length ? ', ' + terrain.join(', ') : ''}${mark.label ? ', ' + mark.label : ''}">
+      aria-label="${whose(p)} ${squareName(q, s)} square${c ? `, ${E.nameOf(c)}, ${c.hp} of ${c.max} HP` : ''}${terrain.length ? ', ' + terrain.join(', ') : ''}${mark.label ? ', ' + mark.label : ''}">
       ${terrain.length ? `<span class="terrain">${t.fire ? icon('Fire', t.fire.hell ? 'c-hell' : 'c-Fire') : ''}${t.puddle ? icon('puddle', 'c-Water') : ''}</span>` : ''}
       ${t.block ? icon('wall', 'wallfig') : ''}
-      ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${nums[c.uid] ? `<span class="num n${c.owner} ${nums[c.uid].done ? 'spent' : ''}">${nums[c.uid].n}</span>` : ''}${E.nameOf(c)}</span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
+      ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${nums[c.uid] ? `<span class="num n${c.owner} ${nums[c.uid].done ? 'spent' : ''}">${nums[c.uid].n}</span>` : ''}<span class="nt">${E.nameOf(c)}</span></span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
       ${ghosts[q] && p === bottom ? `<span class="ghost">${icon(ghosts[q], 'fig')}</span>` : ''}
       ${mark.badge ? `<span class="badge">${mark.badge}</span>` : ''}
       ${dmg ? `<span class="dmg">-${dmg.amount}</span>` : ''}</button>`;
   };
-  const top = 1 - bottom;
-  const strip = p => `<div class="strip"><span>${P(p)}</span>${s.creatures.filter(c => c.owner === p).map(c => `<button type="button" class="chip ${c.ko ? 'ko' : c.pos == null ? 'res' : ''}" data-act="info" data-uid="${c.uid}" data-k="i-${c.uid}" aria-label="${E.nameOf(c)} details${c.ko ? ', knocked out' : c.pos == null ? ', in reserve' : ''}">${icon(c.id)}<span>${c.ko ? 'Out' : c.hp}</span></button>`).join('')}</div>`;
+  const top = 1 - bottom, two = s.closed == null ? '' : 'two', open = q => E.isOpen(s, q);
+  const strip = p => `<div class="strip ${p === bottom ? 'own' : ''}"><span>${P(p)}</span>${s.creatures.filter(c => c.owner === p).map(c => `<button type="button" class="chip ${c.ko ? 'ko' : c.pos == null ? 'res' : ''}" data-act="info" data-uid="${c.uid}" data-k="i-${c.uid}" aria-label="${E.nameOf(c)} details${c.ko ? ', knocked out' : c.pos == null ? ', in reserve' : ''}">${icon(c.id)}<span>${c.ko ? 'Out' : c.hp}</span></button>`).join('')}</div>`;
   return `<div class="board">${strip(top)}
-    <div class="grid-side s${top}" role="group" aria-label="${whose(top)} grid">${[3, 4, 5, 0, 1, 2].map(q => sq(top, q)).join('')}</div>
-    <div class="grid-side s${bottom}" role="group" aria-label="${whose(bottom)} grid">${ALL.map(q => sq(bottom, q)).join('')}</div>${strip(bottom)}</div>`;
+    <div class="grid-side s${top} ${two}" role="group" aria-label="${whose(top)} grid">${[3, 4, 5, 0, 1, 2].filter(open).map(q => sq(top, q)).join('')}</div>
+    <div class="grid-side s${bottom} ${two}" role="group" aria-label="${whose(bottom)} grid">${ALL.filter(open).map(q => sq(bottom, q)).join('')}</div>${strip(bottom)}</div>`;
 }
 
 /* ---------- planning ---------- */
@@ -144,12 +146,12 @@ function previewLines(c, mv) {
 }
 function aimHint(mv, t) {
   if (mv.pattern === 'random3') return 'The squares are picked at random.';
-  if (['full', 'tee'].includes(mv.pattern) || (mv.pattern === 'row' && mv.melee)) return 'Always hits the same squares.';
+  if (E.patternOptions(mv, G.state)?.length === 1) return E.patternOptions(mv, G.state)[0].length === E.openSquares(G.state).length ? 'Covers every enemy square.' : 'Always hits the same squares.';
   if (mv.pattern === 'three') return (t?.tiles?.length || 0) < 3 ? `Tap enemy squares to aim. ${3 - (t?.tiles?.length || 0)} hits left.` : 'All 3 hits aimed. Tap again to start over.';
   if (mv.pattern === 'maze') return ['Tap 2 open enemy squares to block.', 'Tap 1 more, or lock in with just this one.', 'Both squares chosen.'][t?.tiles?.length || 0];
-  if (mv.reposition) return !t ? 'Tap the enemy square to hit.' : t.to == null ? 'Now tap where to send the creature.' : `Sends the creature to the ${SQUARE[t.to]} square. Tap to aim again.`;
+  if (mv.reposition) return !t ? 'Tap the enemy square to hit.' : t.to == null ? 'Now tap where to send the creature.' : `Sends the creature to the ${squareName(t.to)} square. Tap to aim again.`;
   if (mv.pattern === 'enemy') return t ? `Targeting ${E.nameOf(E.get(G.state, t.uid))}.` : 'Tap an enemy creature.';
-  if (mv.pattern === 'copy') return 'Choose which creature to copy.';
+  if (mv.pattern === 'copy') { const e = t && E.get(G.state, t.uid), a = e && E.affinityOf(G.state, e); return t ? `Copying ${E.nameOf(e)}: resists ${a.resist}, weak to ${a.weak}.` : 'Tap any other creature to copy it.'; }
   if (E.patternOptions(mv)) return t ? 'Tap another square to change your aim.' : 'Tap an enemy square to aim.';
   return '';
 }
@@ -174,24 +176,23 @@ function planScreen() {
   const summary = a => { const x = G.orders[p][a.uid] || {}; return x.switchTo ? `Switch to ${E.nameOf(E.get(s, x.switchTo))}` : [x.move && MOVES[x.move.id].name, x.step != null && 'step'].filter(Boolean).join(' and ') || 'No orders yet'; };
   const canSwap = ally && steps.includes(ally.pos);
   const res = E.reserve(s, p);
-  return `<div class="battle side-${p}"><div>${board(s, p, { ownMarks, foeMarks, ghosts, sel: c.uid })}</div>
+  const fx = fxList(s, c);
+  const info = G.msg ? `<p class="err" role="alert">${G.msg}</p>`
+    : o.switchTo ? `<p>${E.nameOf(E.get(s, o.switchTo))} comes in on the same square. A switch takes the whole turn.</p>`
+    : mv ? `<p class="do">${aimHint(mv, o.move.target)}</p>${previewLines(c, mv)}<p>${mv.melee ? 'Melee. ' : ''}${mv.text}<span class="short"> ${cdText(mv)}.</span></p>`
+    : `<p class="do">Pick a move${E.canStep(s, c) ? ', then tap a dashed square if you want to step.' : `. ${E.nameOf(c)} cannot step this turn.`}</p>${fx.length ? `<p class="fxs">${fx.map(k => `<span>${E.FX_TEXT[k].name}: ${E.FX_TEXT[k].text}</span>`).join('')}</p>` : ''}`;
+  return `<div class="battle plan side-${p}"><div class="field">${board(s, p, { ownMarks, foeMarks, ghosts, sel: c.uid })}</div>
   <section class="panel"><h2>Turn ${s.turn}. ${G.cpu ? 'Give' : `${P(p)}, give`} your orders</h2>
     <div class="tabs">${mine.map(a => `<button type="button" data-act="sel" data-uid="${a.uid}" data-k="tab-${a.uid}" aria-pressed="${a.uid === c.uid}" class="${a.uid === c.uid ? 'on' : ''}">${icon(a.id)}<span><b>${E.nameOf(a)}</b><span>${summary(a)}</span></span></button>`).join('')}</div>
-    ${fxList(s, c).length ? `<p class="fxs">${fxList(s, c).map(k => `<span>${E.FX_TEXT[k].name}: ${E.FX_TEXT[k].text}</span>`).join('')}</p>` : ''}
-    <h3>Move</h3>
     <div class="moves">${c.moves.map(id => {
       const m = MOVES[id], left = E.cooldownLeft(s, c, id), cur = E.isCursed(s, c, id);
       const note = cur ? 'Locked by Curse' : left ? `Ready in ${left} turn${left > 1 ? 's' : ''}` : '';
-      return `<button type="button" class="mv ${mv === m ? 'on' : ''}" data-act="move" data-id="${id}" data-k="m-${id}" aria-pressed="${mv === m}" ${note || o.switchTo ? 'disabled' : ''}>${moveBody(m, note)}</button>`;
+      return `<button type="button" class="mv ${mv === m ? 'on' : ''}" data-act="move" data-id="${id}" data-k="m-${id}" aria-pressed="${mv === m}" ${note || o.switchTo ? 'disabled' : ''}>${moveBody(m, note, s)}</button>`;
     }).join('')}</div>
-    ${mv && !o.switchTo ? `<div class="aimbox"><p>${mv.text}</p>${previewLines(c, mv)}<p class="do">${aimHint(mv, o.move.target)}</p>
-      ${mv.pattern === 'copy' ? `<div class="btns">${[...E.active(s, 0), ...E.active(s, 1)].filter(a => a !== c).map(a => { const af = E.affinityOf(s, a); return `<button type="button" data-act="copy" data-uid="${a.uid}" data-k="cp-${a.uid}" class="${o.move.target?.uid === a.uid ? 'on' : ''}">${whose(a.owner)} ${E.nameOf(a)}: resists ${af.resist}, weak to ${af.weak}</button>`; }).join('')}</div>` : ''}</div>` : ''}
-    <h3>Step</h3>
-    <p class="hint">${o.switchTo ? 'A switch takes the whole turn.' : !E.canStep(s, c) ? `${E.nameOf(c)} cannot step this turn.` : o.step != null ? 'Tap the square again to cancel.' : 'Tap an outlined square on your side to step there. This is optional.'}</p>
-    ${canSwap ? `<div class="btns"><button type="button" data-act="swap" data-k="swap" class="${o.step === ally.pos ? 'on' : ''}">Swap places with ${E.nameOf(ally)}</button></div>` : ''}
-    ${res.length ? `<h3>Or switch</h3><div class="btns">${res.map(r => `<button type="button" data-act="switch" data-uid="${r.uid}" data-k="sw-${r.uid}" class="${o.switchTo === r.uid ? 'on' : ''}" ${ally && G.orders[p][ally.uid]?.switchTo === r.uid ? 'disabled' : ''}>${icon(r.id)}${E.nameOf(r)}, ${r.hp} HP</button>`).join('')}</div>` : ''}
-    ${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}
-    <button type="button" class="main wide" data-act="lock" data-k="lock">Lock in orders</button></section></div>`;
+    <div class="aimbox">${info}</div>
+    <div class="actions">${canSwap ? `<button type="button" data-act="swap" data-k="swap" class="alt ${o.step === ally.pos ? 'on' : ''}" aria-label="Swap places with ${E.nameOf(ally)}">${icon('swap')}<span>Swap<br>places</span></button>` : ''}
+      ${res.map(r => `<button type="button" data-act="switch" data-uid="${r.uid}" data-k="sw-${r.uid}" class="alt ${o.switchTo === r.uid ? 'on' : ''}" aria-label="Switch to ${E.nameOf(r)}, ${r.hp} HP" ${ally && G.orders[p][ally.uid]?.switchTo === r.uid ? 'disabled' : ''}>${icon(r.id)}<span>Switch<br>${r.hp} HP</span></button>`).join('')}
+      <button type="button" class="main" data-act="lock" data-k="lock">Lock in</button></div></section></div>`;
 }
 
 /* ---------- other screens ---------- */
@@ -221,14 +222,23 @@ function orderNumbers() {
 }
 const shownView = () => (G.stage === 'done' && G.events[G.at] ? G.events[G.at].view : prevView());
 const prevView = () => (G.at > 0 ? G.events[G.at - 1].view : G.before);
-const playScreen = () => `<div class="playback"><ol class="order" id="p-order" aria-label="Turn order"></ol><div class="battle"><div><p class="caption" id="p-now"></p><div id="p-board"></div></div>
-  <section class="panel"><h2>${G.playTitle}</h2><div class="btns controls" id="p-ctl"></div><ol class="log" id="p-log"></ol></section></div></div>`;
+const playScreen = () => `<div class="playback"><ol class="order" id="p-order" aria-label="Turn order"></ol><div class="battle"><div class="field"><p class="caption" id="p-now"></p><div id="p-board"></div></div>
+  <section class="panel"><h2 class="turn">${G.playTitle}</h2><div class="btns controls" id="p-ctl"></div><ol class="log" id="p-log"></ol></section></div></div>`;
 // Redraws only the parts that changed, so buttons stay put while things move.
 function patch(id, html) { const el = $('#' + id); if (el && el._html !== html) { const k = document.activeElement?.dataset?.k; el._html = html; el.innerHTML = html; if (k && el.querySelector(`[data-k="${k}"]`)) el.querySelector(`[data-k="${k}"]`).focus({ preventScroll: true }); return true; } }
 function drawControls() {
   const last = G.stage === 'done' && G.at >= G.events.length - 1;
   patch('p-ctl', last ? `<button type="button" class="main" data-act="done" data-k="adv">${G.state.phase === 'over' ? 'See the result' : 'Continue'}</button>`
     : `<button type="button" class="main" data-act="next" data-k="adv">Next</button><button type="button" data-act="auto" data-k="auto">${G.auto ? 'Pause' : 'Play'}</button><button type="button" data-act="fast" data-k="fast" aria-pressed="${fast}" class="${fast ? 'on' : ''}">Fast</button><button type="button" data-act="end" data-k="end">Skip to end</button>`);
+}
+// Longest messages step down in size until they fit the space kept for them.
+function fitText(sel) {
+  const el = $(sel); if (!el || !document.body.classList.contains('fit')) return;
+  el.style.fontSize = '';
+  let px = parseFloat(getComputedStyle(el).fontSize);
+  const h = el.clientHeight, max = el.style.height; el.style.height = `${el.offsetHeight}px`;
+  while (px > 11 && el.scrollHeight > h + 1) el.style.fontSize = `${--px}px`;
+  el.style.height = max;
 }
 function drawPlay() {
   const i = G.at, e = G.events[i], done = G.stage === 'done';
@@ -238,9 +248,9 @@ function drawPlay() {
     if (done && e.move && MOVES[e.move].power && !e.damage?.length) marks[e.tiles[0]].badge = 'Miss';
   }
   patch('p-order', order); $('#p-order').hidden = !order;
-  const nowEl = $('.ord.now'), bar = $('#p-order'); if (nowEl) bar.scrollLeft = nowEl.offsetLeft - bar.clientWidth / 2 + nowEl.clientWidth / 2;
   // While a move is in the air, name it but keep the outcome quiet.
   patch('p-now', e ? (done || !e.move ? say(e.text) : say(e.text).match(/^.*?\./)[0]) : 'Both sides held their ground.');
+  fitText('.caption');
   const b = $('#p-board'); b._html = null;
   patch('p-board', board(done || !e ? (e ? e.view : G.before) : prevView(), 0, { ownMarks: e?.side === 0 ? marks : {}, foeMarks: e?.side === 1 ? marks : {}, damage: done ? e?.damage || [] : [], actor: e?.actor, act: 'peek', nums: orderNumbers() }));
   drawControls();
@@ -271,14 +281,14 @@ async function playFrom(i) {
 }
 function replaceScreen() {
   const s = G.state, p = G.p, need = s.pending[p], picks = G.picks[p];
-  return `<div class="battle side-${p}"><div>${board(s, p, { act: 'peek' })}</div><section class="panel"><h2>${G.cpu ? 'Send' : `${P(p)}, send`} in ${need.length > 1 ? 'two creatures' : 'a creature'}</h2>
-  <p class="hint">${need.length > picks.length ? `Choose who takes the ${SQUARE[need[picks.length]]} square.` : 'Ready to go.'}</p>
+  return `<div class="battle side-${p}"><div class="field">${board(s, p, { act: 'peek' })}</div><section class="panel"><h2>${G.cpu ? 'Send' : `${P(p)}, send`} in ${need.length > 1 ? 'two creatures' : 'a creature'}</h2>
+  <p class="hint">${need.length > picks.length ? `Choose who takes the ${squareName(need[picks.length])} square.` : 'Ready to go.'}</p>
   <div class="btns">${E.reserve(s, p).map(r => `<button type="button" data-act="pickin" data-uid="${r.uid}" data-k="r-${r.uid}" class="${picks.includes(r.uid) ? 'on' : ''}">${icon(r.id)}${E.nameOf(r)}, ${r.hp} HP</button>`).join('')}</div>
   <button type="button" class="main wide" data-act="sendin" data-k="sendin" ${picks.length === need.length ? '' : 'disabled'}>Send in</button></section></div>`;
 }
 function overScreen() {
   const s = G.state, w = s.winner;
-  return `<div class="battle ${w === 'draw' ? '' : 'side-' + w}"><div>${board(s, w === 1 ? 1 : 0, { act: 'peek' })}</div><section class="panel"><h2>${w === 'draw' ? 'It ends in a draw' : G.cpu && w === 0 ? 'You win' : `${G.cpu ? 'The CPU' : P(w)} wins`}</h2>
+  return `<div class="battle ${w === 'draw' ? '' : 'side-' + w}"><div class="field">${board(s, w === 1 ? 1 : 0, { act: 'peek' })}</div><section class="panel"><h2>${w === 'draw' ? 'It ends in a draw' : G.cpu && w === 0 ? 'You win' : `${G.cpu ? 'The CPU' : P(w)} wins`}</h2>
   <p>The battle lasted ${s.turn} turn${s.turn > 1 ? 's' : ''}.</p>
   <div class="btns"><button type="button" class="main" data-act="rematch" data-k="rematch">Rematch with the same teams</button><button type="button" data-act="restart" data-k="new">Choose new teams</button></div>
   <h3>Battle log</h3><ol class="log full">${G.log.map(x => x.turn ? `<li class="turn">Turn ${x.turn}</li>` : `<li>${say(x.text)}</li>`).join('')}</ol></section></div>`;
@@ -307,14 +317,17 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <h3>Damage</h3><p>Damage is the move's power times the user's stat for that element, divided by the target's Defense. Weak targets take ${RULES.weak}x and resistant targets take ${RULES.resist}x.</p>
   <h3>Squares and effects</h3><ul><li><b>Burning square:</b> ${RULES.fireSquare} damage at the end of the turn.</li><li><b>Puddle:</b> puts out normal fire. Water moves do 25% more damage to a creature in it.</li><li><b>Blocked square:</b> creatures cannot move onto it unless they are Ascended.</li>
   <li><b>Burn:</b> ${RULES.burn} damage at the end of each turn.</li><li><b>Blind:</b> for the next 2 turns, moves used get +1 cooldown.</li></ul>
-  <p>Switching out clears every effect on a creature. Cooldowns keep running.</p>`);
+  <p>Switching out clears every effect on a creature. Cooldowns keep running.</p>
+  <h3>One against one</h3><p>When each side is down to its last creature, one outer lane closes for both sides. The rest of the battle is fought on 2 by 2 grids.</p>`);
 
 /* ---------- flow ---------- */
 function render() {
   const key = document.activeElement?.dataset?.k;
   app.innerHTML = { home: homeScreen, setup: setupScreen, pass: passScreen, plan: planScreen, play: playScreen, replace: replaceScreen, over: overScreen }[G.screen]();
   $('#restart').hidden = G.screen === 'home';
+  document.body.classList.toggle('fit', ['plan', 'play', 'replace', 'over'].includes(G.screen));
   if (G.screen === 'play') drawPlay();
+  fitText('.aimbox');
   if (key) document.querySelector(`[data-k="${key}"]`)?.focus({ preventScroll: true });
 }
 function go(screen, extra = {}) { Object.assign(G, { screen, msg: '' }, extra); render(); window.scrollTo(0, 0); }
@@ -342,6 +355,7 @@ function aimAt(q) {
   const s = G.state, c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && !o.switchTo && MOVES[o.move.id];
   if (!mv) { const e = E.at(s, 1 - G.p, q); if (e) infoDialog(e.uid); return; }
   const t = o.move.target, foe = E.at(s, 1 - G.p, q);
+  if (mv.pattern === 'copy') { if (foe) o.move.target = { uid: foe.uid }; return; }
   if (mv.pattern === 'enemy') { if (foe) o.move.target = { uid: foe.uid }; return; }
   if (mv.pattern === 'three') { o.move.target = { tiles: t?.tiles && t.tiles.length < 3 ? [...t.tiles, q] : [q] }; return; }
   if (mv.pattern === 'maze') {
@@ -351,7 +365,7 @@ function aimAt(q) {
     else o.move.target = { tiles: cur.length < 2 ? [...cur, q] : [q] };
     return;
   }
-  const opts = E.patternOptions(mv);
+  const opts = E.patternOptions(mv, s);
   if (!opts) return;
   if (mv.reposition && t && t.to == null && q !== t.tiles[0]) { t.to = q; return; }
   let hits = opts.filter(x => x.includes(q));
@@ -401,6 +415,8 @@ const actions = {
     const p = +d.p, q = +d.q;
     if (p !== G.p) return aimAt(q);
     const here = E.at(G.state, p, q);
+    const cur = ord(G.sel).move;
+    if (here && here.uid !== G.sel && cur && MOVES[cur.id].pattern === 'copy') { cur.target = { uid: here.uid }; return; }
     if (here) { G.sel = here.uid; return; }
     const c = E.get(G.state, G.sel), o = ord(c.uid);
     if (o.switchTo) return;
@@ -411,12 +427,9 @@ const actions = {
   move(d) {
     const o = ord(G.sel); G.msg = '';
     if (o.move?.id === d.id) { o.move = null; return; }
-    const opts = E.patternOptions(MOVES[d.id]);
+    const opts = E.patternOptions(MOVES[d.id], G.state);
     o.move = { id: d.id, target: opts?.length === 1 ? { tiles: opts[0] } : null };
-    // On a phone the grid is above the moves, so bring it back into view to aim
-    if (E.needsTarget(MOVES[d.id]) && MOVES[d.id].pattern !== 'copy' && innerWidth <= 760) requestAnimationFrame(() => G.screen === 'plan' && $('.board').scrollIntoView({ block: 'start' }));
   },
-  copy: d => { ord(G.sel).move.target = { uid: d.uid }; },
   swap() { const c = E.get(G.state, G.sel), o = ord(c.uid), q = allyOf(c).pos; o.step = o.step === q ? null : q; },
   switch(d) { const o = ord(G.sel); o.switchTo = o.switchTo === d.uid ? null : d.uid; if (o.switchTo) { o.step = null; o.move = null; } },
   lock() {
