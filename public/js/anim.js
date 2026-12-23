@@ -5,7 +5,10 @@ import { icon as raw } from './icons.js';
 const COLOR = { Fire: '#e2592c', Water: '#2b86c9', Earth: '#8a662b', Sky: '#2a969e', Light: '#e2ac2b', Dark: '#5b3a8c' };
 const icon = (id, cls = '') => raw(id, cls || `c-${id}`);
 
+const bubble = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#8e3fc4" stroke="#3d1259" stroke-width="4"/><circle cx="${x}" cy="${y + r * .18}" r="${r * .68}" fill="#a95ce0" opacity=".75"/><ellipse cx="${x - r * .36}" cy="${y - r * .42}" rx="${r * .26}" ry="${r * .16}" fill="#f3dcff" transform="rotate(-35 ${x - r * .36} ${y - r * .42})"/>`;
 const SHAPE = {
+  bubble: () => `<svg viewBox="0 0 100 100">${bubble(50, 50, 44)}</svg>`,
+  bubbles: () => `<svg viewBox="0 0 100 100">${bubble(36, 62, 32)}${bubble(74, 40, 20)}${bubble(78, 78, 15)}${bubble(46, 14, 11)}</svg>`,
   slash: c => `<svg viewBox="0 0 100 100"><g fill="none" stroke="#17212b" stroke-width="15" stroke-linecap="round"><path class="draw" pathLength="1" d="M18 10Q42 45 30 90M46 6Q70 45 57 94M74 10Q98 45 84 90"/></g><g fill="none" stroke="${c}" stroke-width="8" stroke-linecap="round"><path class="draw" pathLength="1" d="M18 10Q42 45 30 90M46 6Q70 45 57 94M74 10Q98 45 84 90"/></g></svg>`,
   burst: c => `<svg viewBox="0 0 100 100"><path fill="${c}" stroke="#fff" stroke-width="3" d="M50 2L59 30 82 12 72 38 99 42 74 54 92 78 64 70 60 98 48 73 26 94 31 67 3 68 26 51 6 28 35 33Z"/></svg>`,
   crescent: c => `<svg viewBox="0 0 100 100"><path fill="${c}" stroke="#17212b" stroke-width="2.5" d="M4 62A48 48 0 0 1 96 62A56 40 0 0 0 4 62Z"/></svg>`,
@@ -119,6 +122,8 @@ export function makeStage(board, { speed = 1, alive = () => true } = {}) {
 }
 
 const GROW = [{ transform: 'scale(.2)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .5 }, { transform: 'scale(1.35)', opacity: 0 }];
+// Purple poison bubbles well up through a creature and pop.
+const fizz = (S, p, q, ms = 760) => { const c = S.at(p, q), k = Math.min(c.w, c.h); return Promise.all([S.pop(p, q, SHAPE.bubbles(), [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1)', opacity: .95, offset: .35 }, { transform: 'translateY(-6%) scale(1.05)', opacity: .95, offset: .75 }, { transform: 'translateY(-12%) scale(1.3)', opacity: 0 }], ms, .8), ...[-.34, .3, -.1, .16].map((x, i) => { const s = k * (.13 + i % 3 * .05), d = S.put(SHAPE.bubble(), c.x + x * k, c.y + k * .3, s); d.style.opacity = 0; return S.run(d, [{ transform: 'translateY(0) scale(.5)', opacity: 0 }, { opacity: 1, offset: .25 }, { transform: `translateY(${-k * .6}px) scale(1.1)`, opacity: 1, offset: .85 }, { transform: `translateY(${-k * .65}px) scale(1.6)`, opacity: 0 }], ms * .8, { delay: i * 70 }).then(() => d.remove()); })]); };
 const uniq = a => [...new Set(a)];
 
 const slashes = (S, foe, qs, color, times) => async () => {
@@ -239,9 +244,9 @@ const MOVE = {
   rainOfArrows: async (S, a, foe, t) => { await S.shoot(a.c, { x: a.c.x, y: a.c.y + (a.up ? -1 : 1) * a.c.h }, ARROW_SVG, a.c.h * .5, 260, { face: true }); await S.fall(foe, t, `<div style="rotate:180deg;height:100%">${ARROW_SVG}</div>`, a.c.h * .4, { each: 3, ms: 420, gap: 32 }); },
   wail: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, k) => [0, 1, 2].map(i => S.shoot(a.c, S.at(foe, q), SHAPE.crescent(COLOR.Dark), a.c.w * .45, 460, { delay: i * 110 + k * 40, grow: 2.4, face: true })))); },
   finalScream: async (S, a, foe, t) => { const m = S.mid(foe, t); await Promise.all([0, 1, 2, 3, 4].map(i => S.shoot(a.c, m, SHAPE.crescent(COLOR.Dark), a.c.w * .55, 520, { delay: i * 90, grow: 5, face: true }))); await S.burst(foe, t, COLOR.Dark, 1.1); },
-  tailSting: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { await S.burst(foe, t, '#5d8a2b', .8); await Promise.all(t.map(q => S.pop(foe, q, SHAPE.blob('#7fae3a'), GROW, 360, .6))); }),
-  swoop: (S, a, foe, t) => S.leap([a.p, a.q], S.mid(foe, t), () => Promise.all([slashes(S, foe, t, COLOR.Sky, 2)(), S.burst(foe, t, '#5d8a2b', .8)])),
-  venomBurst: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.blob('#7fae3a'), GROW, 340, 1); await S.fall(foe, t, SHAPE.blob('#7fae3a'), a.c.h * .3, { each: 4, ms: 480, gap: 30 }); await S.burst(foe, t, '#5d8a2b', 1.05); },
+  tailSting: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { await S.burst(foe, t, '#8e3fc4', .8); await Promise.all(t.map(q => fizz(S, foe, q, 560))); }),
+  swoop: (S, a, foe, t) => S.leap([a.p, a.q], S.mid(foe, t), () => Promise.all([slashes(S, foe, t, COLOR.Sky, 2)(), S.burst(foe, t, '#8e3fc4', .8)])),
+  venomBurst: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.bubbles(), GROW, 340, 1); await S.fall(foe, t, SHAPE.bubbles(), a.c.h * .3, { each: 4, ms: 480, gap: 30 }); await S.burst(foe, t, '#8e3fc4', 1.05); },
   serpentBite: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), () => Promise.all(t.map(q => bites(S, foe, q, COLOR.Earth, 2)()))),
   sake: async (S, a) => { const tk = S.lift(a.p, a.q), h = tk.home.h; S.fall(a.p, [a.q], `<span style="color:#c98a2b">${raw('Water', '')}</span>`, h * .24, { each: 5, ms: 520, gap: 60 }); await S.run(tk, [0, -9, 8, -7, 9, -4, 0].map(r => ({ transform: `rotate(${r}deg)` })), 1000, { easing: 'ease-in-out' }); tk.drop(); },
   eightFury: async (S, a, foe, t) => { const tk = S.lift(a.p, a.q); S.run(tk, [0, -6, 6, -6, 6, -6, 6, 0].map(x => ({ transform: `translateX(${x}px) scale(1.12)` })), 900); await Promise.all(t.map((q, i) => S.wait(i * 110).then(() => bites(S, foe, q, COLOR.Earth, 3)()))); await S.burst(foe, t, COLOR.Earth, .9); tk.drop(); },
@@ -316,6 +321,7 @@ export async function animateEvent(S, ev, prev) {
   if (ev.kind === 'debuff') return S.pop(side, q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .9, offset: .6 }, { opacity: 0 }], 600, 1);
   if (ev.kind === 'skip') return S.pop(side, q, SHAPE.ring('#7d8a90'), GROW, 420);
   if (ev.kind === 'support') return S.pop(side, q, typeIcon(ev.type), [{ transform: 'scale(.3) rotate(0)', opacity: 0 }, { transform: 'scale(1.6) rotate(140deg)', opacity: .9, offset: .7 }, { transform: 'scale(1.8) rotate(200deg)', opacity: 0 }], 900, 1.2);
+  if (ev.venom) { const f = fizz(S, side, q); if (ev.only) return f; await S.wait(120); }
   if (ev.type) await Promise.all(lanes.map((l, i) => S.pop(side, l, ev.kind === 'ground' && now.tiles[side][l].ice ? `<span class="c-ice">${raw('ice', '')}</span>` : typeIcon(ev.type), [{ transform: 'translateY(-50%) scale(.8)', opacity: 0 }, { transform: 'none', opacity: 1, offset: .35 }, { transform: 'none', opacity: 1, offset: .65 }, { transform: 'scale(1.2)', opacity: 0 }], 520, .8, { delay: i * 50 })));
 }
 

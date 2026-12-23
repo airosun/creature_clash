@@ -659,7 +659,7 @@ function endOfTurn(T, wasBroken) {
     if (has(u, 'venom')) { n += R.venom * u.fx.venom.n; parts.push('its venom'); }
     if (t.fire && g && dataOf(u).type !== 'Fire' && u.id !== 'bakeneko') { n += R.fire; parts.push('the fire'); }
     if (t.ice && g && u.id !== 'yeti') { n += R.ice; parts.push('the ice'); }
-    if (n) { const kos = [], lost = hurt(T, u, n, null, kos); ev({ kind: 'effect', text: `@${u.uid} takes ${lost} from ${parts.join(' and ')}.`, tiles: [{ side, lane: u.lane }], dmg: [{ uid: u.uid, amount: lost, mult: 1 }], type: { 'the ice': 'Water', 'its venom': 'Earth' }[parts[0]] || 'Fire' }); settle(T, kos); }
+    if (n) { const kos = [], lost = hurt(T, u, n, null, kos); ev({ kind: 'effect', text: `@${u.uid} takes ${lost} from ${parts.join(' and ')}.`, tiles: [{ side, lane: u.lane }], dmg: [{ uid: u.uid, amount: lost, mult: 1 }], type: { 'the ice': 'Water', 'its venom': 'Dark' }[parts[0]] || 'Fire', venom: has(u, 'venom'), only: parts.length === 1 }); settle(T, kos); }
   }
   for (const u of active(s, side)) {
     if (dataOf(u).boss || !tile(s, u).light) continue;
