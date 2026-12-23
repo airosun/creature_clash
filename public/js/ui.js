@@ -113,7 +113,7 @@ const card = (c, on, tag = '') => `<button type="button" class="card ${tag ? 'in
 const num = c => (c.boss ? `B${c.no}` : `No. ${String(c.no).padStart(2, '0')}`);
 const bulk = c => c.hp + c.pa + c.sa + c.pd + c.sd;
 const SORTS = {
-  no: ['Number', c => c.no], name: ['Name', c => c.name], type: ['Type', c => TYPE_NAMES.indexOf(c.type)], hp: ['HP', c => c.hp], pa: ['Physical attack', c => c.pa], sa: ['Special attack', c => c.sa],
+  no: ['Number', c => c.no], name: ['Name', c => c.name], type: ['Type', c => TYPE_NAMES.indexOf(c.type)], from: ['Origin', c => c.from], hp: ['HP', c => c.hp], pa: ['Physical attack', c => c.pa], sa: ['Special attack', c => c.sa],
   pd: ['Physical defense', c => c.pd], sd: ['Special defense', c => c.sd], brk: ['Break bar', c => c.brk], total: ['Stat total', bulk],
 };
 const FILTERS = {
@@ -127,12 +127,12 @@ let dex = freshDex();
 function dexList() {
   const by = SORTS[dex.sort][1], dir = dex.down ? -1 : 1, q = dex.q.trim().toLowerCase();
   return Object.values(dex.part === 'bosses' ? BOSSES : CREATURES).filter(c => Object.entries(FILTERS).every(([k, f]) => !dex[k] || (k === 'arrows' && c.boss) || f[2](c, dex[k])))
-    .filter(c => !q || c.name.toLowerCase().includes(q) || (c.boss ? [...c.p1, ...c.p2, c.ult] : KINDS.map(k => c[k])).some(m => m.name.toLowerCase().includes(q)) || c.ability.name.toLowerCase().includes(q))
+    .filter(c => !q || c.name.toLowerCase().includes(q) || c.from.toLowerCase().includes(q) || (c.boss ? [...c.p1, ...c.p2, c.ult] : KINDS.map(k => c[k])).some(m => m.name.toLowerCase().includes(q)) || c.ability.name.toLowerCase().includes(q))
     .sort((a, b) => { const x = by(a), y = by(b); return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir || a.no - b.no; });
 }
 function dexCards() {
-  const list = dexList(), stat = !['no', 'name', 'type'].includes(dex.sort);
-  return list.map(c => `<button type="button" class="card ${c.id === G.focus ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${c.id === G.focus}"><span class="no">${num(c)}</span>${icon(c.id)}<b>${c.name}</b><span class="el-${c.type}">${icon(c.type)} ${c.type}</span>${stat ? `<span class="val">${SORTS[dex.sort][1](c)}<span class="sr"> ${SORTS[dex.sort][0]}</span></span>` : ''}</button>`).join('')
+  const list = dexList(), stat = !['no', 'name', 'type', 'from'].includes(dex.sort), group = (c, i) => (dex.sort === 'from' && list[i - 1]?.from !== c.from ? `<h3 class="grp">${c.from} <span>${list.filter(x => x.from === c.from).length}</span></h3>` : '');
+  return list.map((c, i) => `${group(c, i)}<button type="button" class="card ${c.id === G.focus ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${c.id === G.focus}"><span class="no">${num(c)}</span>${icon(c.id)}<b>${c.name}</b><span class="el-${c.type}">${icon(c.type)} ${c.type}</span>${stat ? `<span class="val">${SORTS[dex.sort][1](c)}<span class="sr"> ${SORTS[dex.sort][0]}</span></span>` : ''}</button>`).join('')
     || `<p class="none">Nobody matches those filters. <button type="button" data-act="dexclear" data-k="dexclear2">Clear filters</button></p>`;
 }
 const pick1 = (k, name, opts, v) => `<label class="pick"><span>${name}</span><select data-dex="${k}" data-k="dex-${k}">${opts.map(([id, n]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
@@ -140,10 +140,10 @@ function dexScreen() {
   const f = CREATURES[G.focus] || BOSSES[G.focus], boss = dex.part === 'bosses', on = ['q', ...Object.keys(FILTERS)].some(k => dex[k]);
   return `<div class="dex"><div class="dexhead"><h2>Creature Dex</h2>${seg('part', [['creatures', `Creatures (${Object.keys(CREATURES).length})`], ['bosses', `Bosses (${Object.keys(BOSSES).length})`], ['joint', 'Joint attacks']], dex.part)}</div>
   ${dex.part === 'joint' ? `<div class="jointpage">${jointBook(G.jtype || 'Fire')}</div></div>` : `
-  <div class="tools"><label class="pick find"><span>Search</span><input type="search" data-dex="q" data-k="dex-q" value="${dex.q.replace(/[&<>"]/g, '')}" placeholder="Name, move or ability"></label>${Object.entries(FILTERS).filter(([k]) => !boss || k !== 'arrows').map(([k, x]) => pick1(k, x[0], x[1], dex[k])).join('')}
-    ${pick1('sort', 'Sort by', Object.entries(SORTS).filter(([k]) => boss || k !== 'brk').map(([k, x]) => [k, x[0]]), dex.sort)}<button type="button" data-act="dexdir" data-k="dexdir">${['name', 'type'].includes(dex.sort) ? (dex.down ? 'Z to A' : 'A to Z') : dex.down ? 'High to low' : 'Low to high'}</button><button type="button" data-act="dexclear" data-k="dexclear" ${on ? '' : 'disabled'}>Clear filters</button></div>
+  <div class="tools"><label class="pick find"><span>Search</span><input type="search" data-dex="q" data-k="dex-q" value="${dex.q.replace(/[&<>"]/g, '')}" placeholder="Name, move or origin"></label>${Object.entries(FILTERS).filter(([k]) => !boss || k !== 'arrows').map(([k, x]) => pick1(k, x[0], x[1], dex[k])).join('')}
+    ${pick1('sort', 'Sort by', Object.entries(SORTS).filter(([k]) => boss || k !== 'brk').map(([k, x]) => [k, x[0]]), dex.sort)}<button type="button" data-act="dexdir" data-k="dexdir">${['name', 'type', 'from'].includes(dex.sort) ? (dex.down ? 'Z to A' : 'A to Z') : dex.down ? 'High to low' : 'Low to high'}</button><button type="button" data-act="dexclear" data-k="dexclear" ${on ? '' : 'disabled'}>Clear filters</button></div>
   <div class="dexmain"><section class="roster" aria-label="${boss ? 'Bosses' : 'Creatures'}"><div class="cards" id="dexcards">${dexCards()}</div></section>
-  <section class="detail">${head(f)}${sheet(f)}</section></div></div>`}`;
+  <section class="detail">${head(f)}<p class="origin"><b>From ${f.from}.</b> ${f.lore}</p>${sheet(f)}</section></div></div>`}`;
 }
 const head = (f, extra = '') => `<div class="detail-head"><span class="portrait">${icon(f.id)}</span><div><span class="no">${num(f)}</span><h2>${f.name}</h2>${f.about ? `<p>${f.about}</p>` : typeTag(f.type)}</div>${extra}</div>`;
 // Choosing a team. solo: 4 straight away, for waves and bosses. Otherwise draft: 6 in secret, then form: 4 of those, knowing the other 6.
@@ -761,7 +761,7 @@ const ACT = {
 };
 document.addEventListener('click', e => { if (badgeTap(e)) return; const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });
 document.addEventListener('input', e => { if ('name' in e.target.dataset) { G.names[G.p] = cleanName(e.target.value); store.set(nameKey(), G.names[G.p]); return; } const k = e.target.dataset.dex; if (k !== 'q') return; dex.q = e.target.value; $('#dexcards').innerHTML = dexCards(); const c = $('[data-k=dexclear]'); c.disabled = !['q', ...Object.keys(FILTERS)].some(x => dex[x]); });
-document.addEventListener('change', e => { const k = e.target.dataset.dex; if (!k || k === 'q') return; dex[k] = e.target.value; if (k === 'sort') dex.down = !['no', 'name', 'type'].includes(dex.sort); const l = dexList(); if (l.length && !l.some(c => c.id === G.focus)) G.focus = l[0].id; render(); });
+document.addEventListener('change', e => { const k = e.target.dataset.dex; if (!k || k === 'q') return; dex[k] = e.target.value; if (k === 'sort') dex.down = !['no', 'name', 'type', 'from'].includes(dex.sort); const l = dexList(); if (l.length && !l.some(c => c.id === G.focus)) G.focus = l[0].id; render(); });
 document.addEventListener('submit', async e => { if (!e.target.dataset.form) return; e.preventDefault(); const code = new FormData(e.target).get('code').trim().toUpperCase(); G.code = code; try { connect(await call('join', { code })); } catch (x) { G.msg = x.message; render(); } });
 document.addEventListener('keydown', e => { if (G.screen === 'battle' && G.phase === 'play' && !dlg.open && (e.key === ' ' || e.key === 'ArrowRight') && !e.target.closest('button')) { e.preventDefault(); ACT.next(); } });
 

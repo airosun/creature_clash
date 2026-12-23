@@ -206,6 +206,22 @@ export const BOSSES = {
     ult: b('Ragnarok', 'cols', 170, { w: 3, charge: true, ground: ['fire', 3], hell: true }) },
 };
 
+// Where each one's mythology comes from: [country or region, a line about it].
+const ORIGIN = {
+  dragon: ['England', 'The hoard-guarding, fire-breathing dragon of Old English poetry. Many countries tell of dragons.'],
+  kraken: ['Norway', 'Norwegian sailors\' tales.'], cerberus: ['Greece', 'Greek mythology, guard dog of the underworld.'],
+  phoenix: ['Greece', 'Greek writers, who set its story in Egypt.'], griffin: ['Greece', 'Greek mythology. Older art from Persia and Egypt shows it too.'],
+  minotaur: ['Greece', 'Greek mythology, from the island of Crete.'], medusa: ['Greece', 'Greek mythology.'],
+  unicorn: ['Greece', 'Greek writers, who believed it lived in India.'], hydra: ['Greece', 'Greek mythology, from the swamp of Lerna.'],
+  thunderbird: ['North America', 'Stories of many Indigenous peoples of the United States and Canada.'], sphinx: ['Egypt', 'Ancient Egypt. The riddle comes from the Greek sphinx.'],
+  cyclops: ['Greece', 'Greek mythology.'], yeti: ['Nepal', 'Himalayan folklore, shared with Tibet.'], golem: ['Czechia', 'Jewish folklore. The best-known golem is from Prague.'],
+  kitsune: ['Japan', 'Japanese folklore.'], siren: ['Greece', 'Greek mythology.'], pegasus: ['Greece', 'Greek mythology.'], harpy: ['Greece', 'Greek mythology.'],
+  caladrius: ['Italy', 'Roman mythology, and later medieval books of beasts.'], scarab: ['Egypt', 'Ancient Egypt, where a scarab rolls the sun across the sky.'],
+  ifrit: ['Arabia', 'Arabic and Islamic folklore.'], kelpie: ['Scotland', 'Scottish folklore.'], centaur: ['Greece', 'Greek mythology.'], banshee: ['Ireland', 'Irish folklore.'],
+  fenrir: ['Scandinavia', 'Norse mythology.'], leviathan: ['Ancient Israel', 'The Hebrew Bible.'], behemoth: ['Ancient Israel', 'The Hebrew Bible.'],
+  typhon: ['Greece', 'Greek mythology.'], quetzalcoatl: ['Mexico', 'Aztec mythology.'], surtr: ['Scandinavia', 'Norse mythology.'],
+};
+for (const [id, x] of [...Object.entries(CREATURES), ...Object.entries(BOSSES)]) [x.from, x.lore] = ORIGIN[id];
 Object.values(CREATURES).forEach((x, i) => { x.no = i + 1; });     // Dex numbers follow the order above
 Object.values(BOSSES).forEach((x, i) => { x.no = i + 1; });
 for (const [id, x] of Object.entries(CREATURES)) {

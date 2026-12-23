@@ -27,6 +27,7 @@ test('every type has one strength, and one weakness', () => {
   assert.equal(E.typeMult(['Fire', 'Sky'], 'Water'), 1, 'two types use the better matchup');
 });
 test('creatures attack with their higher attack and are hit on the matching defense', () => {
+  for (const c of [...Object.values(CREATURES), ...Object.values(BOSSES)]) assert.ok(c.from && c.lore, `${c.name} needs an origin`);
   for (const c of Object.values(CREATURES)) { assert.equal(c.stat, c.pa >= c.sa ? 'p' : 's'); assert.ok(c.brk === (c.weak === 'center' ? R.brkCenter : R.brk) && ['left', 'center', 'right'].includes(c.weak)); }
   const s = lay('minotaur@2 phoenix@0', 'golem@2');
   const phys = E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 60), spec = E.damageOf(s, u(s, 'a1'), u(s, 'b0'), 60);
