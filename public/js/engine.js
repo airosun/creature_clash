@@ -78,7 +78,10 @@ export function createBattle({ teams, seed = 1, first = null, mode = 'duel', dif
   } else {
     s.order = mode === 'rush' ? pickN(s, Object.keys(BOSSES), Object.keys(BOSSES).length) : [null, null, pickN(s, Object.keys(BOSSES), 1)[0]];
     s.waves = s.order.length;
+    // Waves flips a coin too. A boss rush always starts with the player, because the first boss attack has to be shown before it lands.
+    if (mode === 'waves') s.active = s.first = first ?? (rnd(s) < 0.5 ? 0 : 1);
     spawnWave(s);
+    if (s.active === 1) for (const u of s.units) if (u.owner === 0) u.charge = R.secondStart;
   }
   return s;
 }
@@ -606,7 +609,7 @@ function finish(T) {
   if (alive(0) && !alive(1) && s.wave && s.wave < s.waves) {
     for (const u of s.units) if (u.owner === 0) { if (!u.ko) heal(u, u.max * 0.35); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; }
     fill(T, 0); spawnWave(s);
-    s.active = 0; s.turn++; s.round++;
+    s.active = s.first = 0; s.turn++; s.round++;
     ev({ kind: 'wave', side: 1, text: s.order[s.wave - 1] ? `${BOSSES[s.order[s.wave - 1]].name} appears!` : `Wave ${s.wave} of ${s.waves} begins.`, tiles: active(s, 1).map(u => ({ side: 1, lane: u.lane })) });
     return;
   }

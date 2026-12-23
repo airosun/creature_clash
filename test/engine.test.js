@@ -205,6 +205,10 @@ test('Kelpie, Centaur and Banshee', () => {
 test('help aimed at an ally who falls first goes to the helper', () => {
   const s = lay('dragon@0 caladrius@4', 'sphinx@4 yeti@0'); Object.assign(u(s, 'a0'), { hp: 5, atkLane: 0 }); const r = go(s, { a0: { kind: 'basic' }, a1: { kind: 'skill', target: 'a0' } }); assert.equal(u(r, 'a0').ko, true); assert.equal(u(r, 'a0').hp, 0);
 });
+test('who goes first is an even coin flip in battles and waves, and the player starts a boss rush', () => {
+  const t = randomTeam(), first = (mode, teams) => { let a = 0; for (let i = 0; i < 4000; i++) a += E.createBattle({ teams, seed: i * 7919 + 13, mode }).active === 0; return a / 4000; };
+  assert.ok(Math.abs(first('duel', [t, t]) - 0.5) < 0.03); assert.ok(Math.abs(first('waves', [t, null]) - 0.5) < 0.03); assert.equal(first('rush', [t, null]), 1);
+});
 test('random orders never crash or leave an illegal field', () => {
   let k = 99; const rand = () => (k = (k * 16807) % 2147483647) / 2147483647;
   for (let g = 0; g < 250; g++) {

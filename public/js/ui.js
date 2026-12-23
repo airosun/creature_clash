@@ -392,13 +392,13 @@ function drawBattle() {
   if (G.phase === 'play') return drawPlay();
   $('#b-cap').hidden = G.phase !== 'plan' && G.phase !== 'wait';
   if (G.phase === 'plan') { const x = planParts(); patch('b-cap', planCaption(x)); fitCaption(); putBoard(planBoard(x)); patch('b-panel', planPanel(x)); }
-  else { if (G.phase === 'wait') patch('b-cap', 'Tap any creature, yours or theirs, to see its stats.'); putBoard(board(G.phase === 'over' ? { ...G.state, intent: null } : G.state, { act: 'peek', top: topSide() })); patch('b-panel', G.phase === 'wait' ? waitPanel() : overPanel()); }
+  else { if (G.phase === 'wait') patch('b-cap', `${G.state.turn === 1 ? `${flip()} ` : ''}Tap any creature, yours or theirs, to see its stats.`); putBoard(board(G.phase === 'over' ? { ...G.state, intent: null } : G.state, { act: 'peek', top: topSide() })); patch('b-panel', G.phase === 'wait' ? waitPanel() : overPanel()); }
   drawLog();
 }
 function planCaption(x) {
   const it = x.s.intent; if (it) return `${it.name}: ${bossMove(it)}${it.kind === 'cols' ? ` Aimed at lane${it.lanes.length > 1 ? 's' : ''} ${it.lanes.map(l => l + 1).join(', ')}.` : ''}`;
   const hits = Object.entries(x.cast); if (hits.length) return `This turn should do ${hits.reduce((n, [, c]) => n + c.amount, 0)} damage before critical hits${hits.some(([, c]) => c.broke) ? ' and break an enemy' : ''}${hits.some(([, c]) => c.ko) ? ', with a knockout' : ''}.`;
-  return 'Creatures act in order from lane 1 to lane 5.';
+  return `${x.s.turn === 1 && x.s.mode !== 'rush' ? `${flip()} ` : ''}Creatures act in order from lane 1 to lane 5.`;
 }
 
 /* ---------- running a battle ---------- */
@@ -408,7 +408,9 @@ function startBattle() {
   G.state = E.createBattle({ teams: [G.teams[0], mode === 'duel' ? G.teams[1] : null], seed, mode, difficulty: level });
   enterBattle();
 }
-function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; next(true); }
+function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; if (G.state.turn === 1 && G.state.mode !== 'rush') G.log.push({ text: flip() }); next(true); }
+// Who won the opening coin flip, for the first turn and the log.
+const flip = () => { const p = G.state.first; return `Coin flip: ${two() ? `${sideName(p)} goes` : p === G.me ? 'you go' : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
 function takeTurn(orders) {
   const before = G.state, r = E.resolveTurn(before, orders);
   if (r.error) { G.msg = r.error; return render(); }
@@ -435,11 +437,11 @@ function next() {
   if (!two() && s.active !== G.me) {
     const me = playing; G.phase = 'wait2';
     if (!$('#battle')) { G.phase = 'plan'; G.draft = newDraft(); drawIdle(); }
-    return setTimeout(() => { if (me === playing && G.screen === 'battle') takeTurn(E.active(s, s.active).some(u => E.dataOf(u).boss) ? {} : botOrders(s, level)); }, calm.matches ? 50 : 350);
+    return setTimeout(() => { if (me === playing && G.screen === 'battle') takeTurn(E.active(s, s.active).some(u => E.dataOf(u).boss) ? {} : botOrders(s, level)); }, s.turn === 1 ? 1600 : calm.matches ? 50 : 350);
   }
   G.phase = 'plan'; G.sel = null; render();
 }
-function drawIdle() { app.innerHTML = battleShell(); document.body.classList.add('fit'); patch('b-board', board(G.state, { act: 'peek', top: topSide() })); patch('b-panel', `<h2>The enemy goes first</h2>${middle(null)}`); drawLog(); $('#restart').hidden = false; G.phase = 'wait2'; }
+function drawIdle() { app.innerHTML = battleShell(); document.body.classList.add('fit'); patch('b-board', board(G.state, { act: 'peek', top: topSide() })); patch('b-panel', `<h2>The enemy goes first</h2>${middle(null)}`); drawLog(); $('#restart').hidden = false; $('#b-cap').hidden = false; patch('b-cap', flip()); G.phase = 'wait2'; }
 
 /* ---------- online ---------- */
 async function call(fn, body = {}) {
