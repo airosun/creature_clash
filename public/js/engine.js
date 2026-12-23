@@ -4,7 +4,7 @@ import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, POOL_SIZ
 import { comboOf } from './joint.js';
 
 export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam', 'stuck', 'omen', 'venom', 'sleep', 'bitten', 'starved'];
-const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'twin', 'veil', 'sure', 'drunk', 'sight', 'shape', 'mist', 'kettle', 'regrow'];
+const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'twin', 'veil', 'sure', 'drunk', 'sight', 'shape', 'mist', 'kettle', 'regrow', 'braced', 'shelter'];
 export const FX_TEXT = {
   burn: ['Burn', `${R.burn} damage at the end of its turn`], shock: ['Shock', `${R.shock} damage when it acts`],
   rooted: ['Held', 'Cannot change lanes'], blind: ['Blind', '20% less damage, no critical hits, and cannot find weak spots'],
@@ -19,6 +19,7 @@ export const FX_TEXT = {
   venom: ['Venom', `${R.venom} damage per stack at the end of its turn, up to ${R.venomMax} stacks`], sleep: ['Asleep', 'Cannot act until a hit wakes it'],
   drunk: ['Drunk', 'Does 40% more damage, but each attack has a 25% chance to miss'], sight: ['Clear Sight', 'Its attacks cannot miss'],
   shape: ['Shapeshifted', 'Has the type, attack and defense of the creature it copied'],
+  braced: ['Braced', '20% more physical and special defense'], shelter: ['Sheltered', 'Takes 25% less damage'],
   bitten: ['Bitten', 'Cannot be healed'], starved: ['Starved', 'Gains no special charge'],
   mist: ['Mist Form', 'Attacks on it have a 50% chance to miss'], kettle: ['Kettle Shell', 'Takes 30% less damage'], regrow: ['Regrowth', 'Heals 8% of its max HP at the end of its turn'],
   ward: ['Guarded', 'Its guardian takes half the damage attacks do to it'], burrow: ['Underground', 'Nothing can hit it except Earthquake'],
@@ -142,6 +143,7 @@ export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = stat
   let atk = stat === 'p' ? A.pa : A.sa, def = stat === 'p' ? D.pd : D.sd;
   def *= 1 - pierce;
   if (has(d, 'guard')) def *= R.guard;
+  if (has(d, 'braced')) def *= R.braced;
   if (has(d, 'defDown')) def *= R.defDown;
   let m = mult * typeMult(types, D.type) * a.pow;
   if (d.broken) m *= R.brokenMult;
@@ -155,6 +157,7 @@ export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = stat
   if (has(d, 'snow')) m *= R.snow;
   if (has(d, 'twin')) m *= 0.7;
   if (has(d, 'kettle')) m *= R.kettle;
+  if (has(d, 'shelter')) m *= R.shelter;
   if (a.id === 'wendigo') m *= fury(a);
   if (a.id === 'cusith' && a.moved) m *= R.hunter;
   if (has(d, 'unseen')) m *= R.unseen;
@@ -183,6 +186,7 @@ export function liveStats(u) {
   if (u.id === 'wendigo') a *= fury(u);
   if (u.id === 'cusith' && u.moved) a *= R.hunter;
   if (has(u, 'guard')) g *= R.guard;
+  if (has(u, 'braced')) g *= R.braced;
   if (has(u, 'defDown')) g *= R.defDown;
   return { pa: Math.round(d.pa * a), sa: Math.round(d.sa * a), pd: Math.round(d.pd * g), sd: Math.round(d.sd * g) };
 }
@@ -616,8 +620,9 @@ function useMove(T, u, a) {
   // Ground effects land after the damage.
   const burn = mv.frontGround ? [[from, ...mv.frontGround]] : mv.igniteRandom ? pickN(s, [0, 1, 2, 3, 4], mv.igniteRandom).map(l => [l, 'fire', 2]) : mv.ground ? lanes.map(l => [l, ...mv.ground]) : [];
   for (const [l, k, n] of burn) setGround(s, foe, l, k, n, { hell: mv.hell });
-  if (mv.ownGround) setGround(s, side, from, mv.ownGround[0], mv.ownGround[1], { own: true });
-  if (burn.length || mv.ownGround) ev({ kind: 'ground', text: burn.length ? groundText(burn[0][1], mv) : groundText(mv.ownGround[0], mv).replace('lanes', 'lane'), tiles: burn.length ? burn.map(([l]) => ({ side: foe, lane: l })) : [{ side, lane: from }], type: d.type });
+  const glow = mv.ownWide ? [from - 1, from, from + 1].filter(inField) : [from];
+  if (mv.ownGround) for (const l of glow) setGround(s, side, l, mv.ownGround[0], mv.ownGround[1], { own: true });
+  if (burn.length || mv.ownGround) ev({ kind: 'ground', text: burn.length ? groundText(burn[0][1], mv) : mv.ownWide ? groundText(mv.ownGround[0], mv) : groundText(mv.ownGround[0], mv).replace('lanes', 'lane'), tiles: burn.length ? burn.map(([l]) => ({ side: foe, lane: l })) : glow.map(l => ({ side, lane: l })), type: d.type });
   if (mv.drag && rows[0]) { const v = get(s, rows[0].uid); if (v.lane != null && pull(s, v, from, 9)) ev({ kind: 'step', side: foe, text: `Abyss drags @${v.uid} to face @${u.uid}.`, tiles: [{ side: foe, lane: v.lane }] }); }
   else dragUnder(T, u, rows);
   foxfire(T, u, lanes, rows); acted(T, u, true);
@@ -668,10 +673,11 @@ function support(T, u, mv, target, base) {
     if (mv.cleanse) for (const k of HARMFUL) shed(x, k);
     if (mv.heal) { const n = heal(x, x.max * mv.heal, u); bits.push(`@${x.uid} heals ${n}`); }
     if (mv.buff) { addFx(s, x, mv.buff[0], mv.buff[1], mv.buff[0] === 'regrow' ? {} : { fresh: true, val: mv.buff[2] }); }
+    if (mv.beside && x !== u) { addFx(s, x, mv.beside[0], mv.beside[1], { fresh: true }); bits.push(`@${x.uid} is ${mv.beside[0] === 'braced' ? 'braced' : 'sheltered'}`); }
     if (mv.allyGain) boost(s, x, mv.allyGain);
   }
   for (const [k, n] of mv.self || []) addFx(s, u, k, n, k === 'burrow' ? { foe: true } : { fresh: true });
-  if (!bits.length && mv.aim !== 'self') bits.push(`${who.map(x => `@${x.uid}`).join(', ')} ${who.length > 1 ? 'are' : 'is'} strengthened`.replace('strengthened', { snow: 'shielded', veil: 'veiled', regrow: 'filled with new growth', drum: 'fired up' }[mv.buff ? mv.buff[0] : 'drum'] || 'strengthened'));
+  if (!bits.length && mv.aim !== 'self' && !mv.beside) bits.push(`${who.map(x => `@${x.uid}`).join(', ')} ${who.length > 1 ? 'are' : 'is'} strengthened`.replace('strengthened', { snow: 'shielded', veil: 'veiled', regrow: 'filled with new growth', drum: 'fired up' }[mv.buff ? mv.buff[0] : 'drum'] || 'strengthened'));
   ev({ ...base, kind: 'support', text: `${base.text} ${bits.length ? bits.join('. ') + '.' : ''}`.trim(), tiles: who.map(x => ({ side, lane: x.lane })), healed: !!mv.heal });
 }
 
@@ -725,7 +731,7 @@ function endOfTurn(T, wasBroken) {
     if (u.id === 'camazotz') { const was = s.tiles[foe][u.lane].dark; setGround(s, foe, u.lane, 'dark', Math.max(2, was?.left || 0), { quiet: !!was }); if (!was) ev({ kind: 'ground', side: foe, text: `House of Bats: darkness fills the lane facing @${u.uid}.`, tiles: [{ side: foe, lane: u.lane }], type: 'Dark' }); }
     if (u.id === 'scarab') { const lit = tile(s, u).light; setGround(s, side, u.lane, 'light', Math.max(1, (lit?.left || 0) - 1), { own: true, quiet: !!lit }); if (!lit) ev({ kind: 'ground', text: `Rising Sun: @${u.uid} fills its lane with bright light.`, tiles: [{ side, lane: u.lane }], type: 'Light' }); }
     if (u.id === 'bakeneko' && s.tiles.some(p => p.some(t => t.fire))) { const n = heal(u, u.max * R.lampOil, u); if (n) ev({ kind: 'heal', text: `Lamp Oil: @${u.uid} heals ${n} by the light of the flames.`, tiles: [{ side, lane: u.lane }] }); }
-    if (u.id === 'unicorn') for (const x of active(s, side)) { if (x === u || Math.abs(x.lane - u.lane) > 1) continue; const k = HARMFUL.find(f => has(x, f)); if (k) { shed(x, k); ev({ kind: 'heal', text: `Purifying Horn removes ${FX_TEXT[k][0].toLowerCase()} from @${x.uid}.`, tiles: [{ side, lane: x.lane }] }); } }
+    if (u.id === 'unicorn') for (const x of active(s, side)) { if (x === u || Math.abs(x.lane - u.lane) > 1) continue; const k = HARMFUL.find(f => has(x, f)); if (k) { shed(x, k); const n = heal(x, x.max * R.horn, u); ev({ kind: 'heal', text: `Purifying Horn removes ${FX_TEXT[k][0].toLowerCase()} from @${x.uid}${n ? ` and heals ${n}` : ''}.`, tiles: [{ side, lane: x.lane }] }); } }
     if (u.id === 'thunderbird') { const l = Math.floor(rnd(s) * LANES), kos = [], v = inLane(s, foe, l), rows = v.filter(x => !under(x)).map(x => ({ uid: x.uid, amount: hurt(T, x, R.storm, u, kos), mult: 1 })); ev({ kind: 'effect', side: foe, text: `Storm Herald: lightning strikes enemy lane ${l + 1}. ${rows.length ? rows.map(r => `@${r.uid} takes ${r.amount}`).join('. ') + '.' : 'It hits nobody.'}`, tiles: [{ side: foe, lane: l }], dmg: rows, type: 'Sky' }); settle(T, kos); }
   }
   // Effects on this side count down, then Medusa's gaze lands for the next turn.

@@ -383,3 +383,13 @@ test('Dryad heals the most hurt ally when she stays put, and every ally wherever
   let r = act(s(), 'skill'); assert.equal(u(r, 'a1').hp, 100 + six + eight); assert.ok(u(r, 'a0').fx.regrow); let n = 1; for (let x = r.state; u(x, 'a1').fx.regrow && n < 9; n++) x = turn(turn(x, 1).state, 0).state; assert.equal(n, 3);
   r = act(ready(s()), 'special'); assert.ok(u(r, 'b0').fx.rooted); assert.equal(u(r, 'a1').hp, 100 + Math.round(CREATURES.golem.hp * 0.1) + six);
 });
+test('Golem braces and shelters the allies beside it', () => {
+  let r = act(lay('golem@2 dragon@3 yeti@0', 'cyclops@3'), 'skill'); assert.ok(u(r, 'a0').fx.guard && !u(r, 'a0').fx.braced); assert.ok(u(r, 'a1').fx.braced); assert.ok(!u(r, 'a2').fx.braced); assert.equal(u(r, 'a0').charge, 25);
+  const bare = E.damageOf(r.state, u(r, 'b0'), { ...u(r, 'a1'), fx: {} }, 1000), ratio = (x, k) => E.damageOf(x.state, u(x, 'b0'), u(x, k), 1000) / bare; assert.ok(Math.abs(ratio(r, 'a1') - 1 / 1.2) < 0.01);
+  r = turn(r.state, 1); r = turn(r.state, 0); assert.ok(!u(r, 'a1').fx.braced, 'gone after its next turn');
+  r = act(ready(lay('golem@2 dragon@3 yeti@0', 'cyclops@3')), 'special'); assert.ok(u(r, 'a0').fx.twin && u(r, 'a1').fx.shelter && !u(r, 'a2').fx.shelter); assert.ok(Math.abs(ratio(r, 'a1') - 0.75) < 0.01);
+});
+test('Unicorn heals those it cleanses and lights three lanes', () => {
+  const s = lay('unicorn@2 dragon@3 yeti@1', 'cyclops@4'); u(s, 'a1').fx.weaken = { left: 3 }; u(s, 'a1').hp = u(s, 'a2').hp = 100; let r = turn(s, 0); assert.ok(!u(r, 'a1').fx.weaken); assert.equal(u(r, 'a1').hp, 100 + Math.round(CREATURES.dragon.hp * R.horn)); assert.equal(u(r, 'a2').hp, 100, 'nothing to cleanse');
+  r = act(ready(lay('unicorn@2', 'cyclops@4')), 'special'); assert.deepEqual(r.state.tiles[0].map(t => !!t.light), [false, true, true, true, false]); r = act(ready(lay('unicorn@0', 'cyclops@4')), 'special'); assert.deepEqual(r.state.tiles[0].map(t => !!t.light), [true, true, false, false, false]);
+});

@@ -42,6 +42,7 @@ export function bestAct(s, u, lane = u.lane) {
       const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v, i, vs) => n + hitValue(s, u, v, E.powerOf(s, u, mv, lane) * E.finisher(mv, v.u, lane, s) * (mv.bites ? mv.bites / vs.length : 1) * (u.id === 'orochi' && vs.length > 1 ? R.heads : 1) * (E.has(u, 'twin') ? 1.5 : 1) * (E.has(u, 'sure') ? 1.4 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0) + (mv.leech ? 15 : 0) + (mv.feast ? 10 : 0) + (mv.behead && v.u.hp - E.damageOf(s, u, v.u, mv.power) < v.u.max * mv.behead ? 60 : 0) + (mv.drain ? Math.min(mv.drain, v.u.charge) * 0.4 : 0) + (u.id === 'wyvern' ? 14 : 0) + (u.id === 'kumiho' ? Math.min(R.bead, v.u.charge) * 0.8 : 0) + (mv.dream && v.dir === 'center' ? 35 : 0) + (u.id === 'ravens' && vs.length > 1 ? 4 : 0) + (mv.reap && E.damageOf(s, u, v.u, mv.power) >= v.u.hp ? 60 : 0), 0) + (mv.team ? (mv.team[0] === 'might' ? 30 : 6) : 0) + (mv.ground ? 8 : 0);
       if (mv.healAll) hurtNow(s, u.owner).forEach(([x, gap]) => { extra += Math.min(x.max * mv.healAll, gap) * 0.9; });
       if (mv.after) extra += 14;
+      if (mv.ownWide) hurtNow(s, u.owner).forEach(([x, gap]) => { if (Math.abs(x.lane - lane) <= 1 && x.id !== 'vampire') extra += Math.min(gap, 45) * 0.5; });
       if (mv.aim === 'pick') for (let l = 0; l < LANES; l++) out.push({ kind, target: l, v: score([l]) });
       else if (mv.aim === 'random3') out.push({ kind, v: score([0, 1, 2, 3, 4]) * 0.6 });
       else out.push({ kind, v: score(E.aimLanes(u, mv, null, lane)) + extra });
@@ -61,6 +62,8 @@ export function bestAct(s, u, lane = u.lane) {
       for (let l = 0; l < LANES; l++) { const v = E.inLane(s, foe, l)[0]; if (v && !E.has(v, 'omen')) out.push({ kind, target: l, v: 30 + Math.min(v.hp, 200) * 0.06 }); }
     } else if (mv.aim === 'ally' && mv.heal) {
       const t = E.active(s, u.owner).sort((a, b) => (b.max - b.hp) - (a.max - a.hp))[0]; out.push({ kind, target: t.uid, v: Math.min(t.max * mv.heal, t.max - t.hp) * 0.9 + (E.HARMFUL.some(k => E.has(t, k)) ? 10 : 0) });
+    } else if (mv.beside) {
+      const by = E.active(s, u.owner).filter(x => x !== u && Math.abs(x.lane - lane) <= 1).length; out.push({ kind, v: (kind === 'special' ? 90 : SUPPORT.golem(s, u) - 6) + by * 13 });
     } else if (mv.aim === 'near') {
       const near = E.active(s, u.owner).filter(x => Math.abs(x.lane - lane) <= 1 || x === u);
       const v = mv.heal ? near.reduce((n, x) => n + Math.min(x.max * mv.heal, x.max - x.hp), 0) : !mv.buff ? near.reduce((n, x) => n + Math.min(mv.allyGain, R.full - x.charge) * 0.8, 0) : near.length * (mv.buff[0] === 'might' ? 26 : 20);
@@ -133,7 +136,7 @@ export function botOrders(s, level = s.difficulty || 'normal', rand = Math.rando
         for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u, x.u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = (E.dataOf(x.u).boss ? members.length : 1) + (combo?.brk || 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken && !E.has(x.u, 'steady')) v += x.u.brk <= cuts ? 60 : 10 * cuts; }
         if (combo && vs.length) v += comboValue(s, combo, members, vs);
       } else {
-        const support = ['unicorn', 'yeti', 'siren', 'pegasus', 'ravens', 'tengu', 'tanuki'].includes(u.id) ? us.map(x => x.lane).join('') : '';
+        const support = ['unicorn', 'yeti', 'siren', 'pegasus', 'ravens', 'tengu', 'tanuki', 'golem'].includes(u.id) ? us.map(x => x.lane).join('') : '';
         const k = `${u.uid}|${u.lane}|${support}|${siren ? foes.map(f => f.lane).join('') : ''}`, a = (memo[k] ||= bestAct(s, u) || { kind: 'basic', v: 0 });
         act[u.uid] = { kind: a.kind, ...(a.target != null ? { target: a.target } : {}) }; v += a.v;
       }
