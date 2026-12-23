@@ -237,3 +237,22 @@ test('bad teams and orders are turned away', () => {
   const s = lay('dragon@2', 'golem@4'); assert.ok(E.ordersError(s, null)); assert.ok(E.ordersError(s, { act: { b0: { kind: 'basic' } } })); assert.ok(E.ordersError(s, { act: { a0: { kind: 'constructor' } } })); assert.ok(E.ordersError(s, { place: { a0: { lane: 9 } } }));
   assert.equal(E.publicState({ ...s, rng: 55 }).rng, 0);
 });
+
+test('everything that lands on a creature or lane is announced', () => {
+  for (let i = 0; i < 60; i++) {
+    let s = E.createBattle({ teams: [randomTeam(), randomTeam()], seed: i * 31 + 7 });
+    for (let k = 0; k < 200 && s.phase === 'plan'; k++) {
+      const r = E.resolveTurn(s, botOrders(s, 'normal')); let prev = s;
+      for (const e of [...r.events, { news: [], view: r.state, kind: 'end' }]) {
+        for (const u of e.view.units) {
+          const o = prev.units.find(x => x.uid === u.uid); if (u.ko || u.lane == null || u.id === 'caladrius') continue;   // what Caladrius takes on is announced one event later
+          for (const f in u.fx) if (!o.fx[f] || u.fx[f].left > o.fx[f].left) assert.ok(e.news.some(n => n.uid === u.uid && n.text === E.FX_TEXT[f][0]), `${f} on ${u.id} during ${e.kind}`);
+          if (u.hp > o.hp && e.kind !== 'rebirth') assert.ok(e.news.some(n => n.uid === u.uid && n.text === `+${u.hp - o.hp} HP`) || e.news.filter(n => n.uid === u.uid && /HP$/.test(n.text)).length, `healing on ${u.id} during ${e.kind}`);
+        }
+        for (const p of [0, 1]) for (let l = 0; l < 5; l++) for (const g in e.view.tiles[p][l]) if (!prev.tiles[p][l][g]) assert.ok(e.news.some(n => n.side === p && n.lane === l && n.tone === 'ground'), `${g} during ${e.kind}`);
+        prev = e.view;
+      }
+      s = r.state;
+    }
+  }
+});

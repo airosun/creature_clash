@@ -174,11 +174,15 @@ const waitScreen = () => { const o = net.view?.players[1 - G.me]; return `<div c
 const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
 const fxList = u => Object.keys(u.fx).filter(k => k !== 'clay');
 const bad = k => E.HARMFUL.includes(k);
+// What just landed in one lane. News follows a creature that has moved since, and never repeats itself.
+const newsIn = (s, news, p, l) => news.filter((n, i) => { const at = x => { const u = x.uid && s.units.find(y => y.uid === x.uid); return u && u.lane != null ? [u.owner, u.lane] : [x.side, x.lane]; }, here = x => at(x)[0] === p && at(x)[1] === l; return here(n) && news.findIndex(x => here(x) && x.text === n.text) === i; });
+// The same news in words, for the battle log and screen readers.
+const newsText = e => { const by = new Map(); for (const n of e.news || []) { if (n.uid && !/HP$/.test(n.text)) by.set(n.uid, [...new Set([...(by.get(n.uid) || []), n.text])]); } return [...by].map(([id, x]) => ` ${say(`@${id}`, e.view.units)}: ${x.join(', ')}.`).join(''); };
 // marks: { 'side-lane': { cls, badge } }. dmg: numbers from the event on screen. cast: predicted results by uid.
-function board(s, { marks = {}, dmg = [], cast = {}, actor = null, sel = null, order = {}, act = 'tile', lines = '', top = 1 } = {}) {
+function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, sel = null, order = {}, act = 'tile', lines = '', top = 1 } = {}) {
   const tile = (p, l) => {
     const us = E.inLane(s, p, l), u = us[0], d = u && E.dataOf(u), t = s.tiles[p][l], m = marks[`${p}-${l}`] || {}, boss = d?.boss;
-    const ground = Object.keys(t).filter(k => k !== 'left'), hidden = dmg.filter(x => us.some(y => y.uid === x.uid));
+    const ground = Object.keys(t).filter(k => k !== 'left'), told = newsIn(s, news, p, l), hidden = dmg.filter(x => us.some(y => y.uid === x.uid));
     const threat = p !== top && s.intent && s.intent.kind === 'cols' && s.intent.lanes.includes(l);
     const say1 = [`${two() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
     const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${E.nameOf(x)}</span></span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
@@ -190,9 +194,10 @@ function board(s, { marks = {}, dmg = [], cast = {}, actor = null, sel = null, o
         <span class="guard w-${d.weak} ${u.fx.steady ? 'held' : ''} ${cast[u.uid]?.spot ? 'cut' : ''}" title="Weak spot: ${d.weak}">${pips(u.brk, d.brk)}</span>${boss ? '' : arrowsIcon(d.arrows, p === top)}
         ${u.broken ? '<span class="tagline">Broken</span>' : u.fx.stone ? '<span class="tagline">Stone</span>' : u.winding ? '<span class="tagline">Winding up</span>' : ''}
         ${fxList(u).length ? `<span class="fxn ${fxList(u).some(bad) ? 'bad' : ''}">${fxList(u).length}<span class="sr"> effects</span></span>` : ''}</span><span class="plates">${us.map(plate).join('')}</span>` : ''}
-      ${m.badge ? `<span class="badge">${m.badge}</span>` : ''}
+      ${m.badge ? `<span class="badge ${told.length ? 'brief' : ''}">${m.badge}</span>` : ''}
       ${us.map(x => cast[x.uid]).filter(Boolean).map(c => `<span class="cast ${c.mult > 1 ? 'weak' : c.mult < 1 ? 'resist' : ''}">${c.ko ? 'KO' : c.amount}${c.broke ? `${icon('broken')}` : ''}</span>`).slice(0, 1).join('')}
-      ${hidden.length ? `<span class="dmgs">${hidden.map(x => `<span class="dmg ${x.mult > 1 ? 'weak' : x.mult < 1 ? 'resist' : ''}">${x.amount || !x.missed ? `-${x.amount}` : 'Miss'}${x.crit ? '<b>CRITICAL!</b>' : ''}${!x.amount ? '' : x.mult > 1 ? '<b>WEAK!</b>' : x.mult < 1 ? '<b>RESIST!</b>' : ''}${x.broke ? '<b class="brk">BREAK!</b>' : ''}</span>`).join('')}</span>` : ''}</button>`;
+      ${hidden.length ? `<span class="dmgs ${told.length ? 'brief' : ''}">${hidden.map(x => `<span class="dmg ${x.mult > 1 ? 'weak' : x.mult < 1 ? 'resist' : ''}">${x.amount || !x.missed ? `-${x.amount}` : 'Miss'}${x.crit ? '<b>CRITICAL!</b>' : ''}${!x.amount ? '' : x.mult > 1 ? '<b>WEAK!</b>' : x.mult < 1 ? '<b>RESIST!</b>' : ''}${x.broke ? '<b class="brk">BREAK!</b>' : ''}</span>`).join('')}</span>` : ''}
+      ${told.length ? `<span class="news ${hidden.length || m.badge ? 'after' : ''}">${told.map(n => `<b class="${n.tone}">${n.text}</b>`).join('')}</span>` : ''}</button>`;
   };
   const row = p => { const b = E.active(s, p).some(u => E.dataOf(u).boss); return `<div class="row s${p}" role="group" aria-label="${sideName(p)}">${LANES.filter(l => !b || ![1, 3].includes(l)).map(l => tile(p, l)).join('')}</div>`; };
   const strip = p => { const res = E.reserve(s, p), out = s.units.filter(u => u.owner === p && u.ko), it = p === 1 && s.intent; return `<div class="strip"><b class="t${p}">${sideName(p)}</b>${it ? `<span class="intent">Next: <b>${it.name}</b>${it.charge ? (it.wound ? ', now' : ', winds up first') : ''}</span>` : ''}${s.waves && p === 1 ? `<span>${s.waves > 3 ? 'Boss' : 'Wave'} ${s.wave} of ${s.waves}</span>` : ''}
@@ -336,7 +341,7 @@ function drawPlay() {
   const text = e ? say(e.text, e.view.units) : '', cap1 = done || !(e?.move || e?.joint) ? text : (text.match(/^.*?[.!](?: |$)/)?.[0] || text);
   $('#b-cap').hidden = false; if (patch('b-cap', cap1)) fitCaption();
   const v = shownView();
-  putBoard(board({ ...v }, { marks, dmg: done ? e?.dmg || [] : [], actor: e?.actor, act: 'peek', top: topSide() }));
+  putBoard(board({ ...v }, { marks, dmg: done ? e?.dmg || [] : [], news: done ? e?.news || [] : [], actor: e?.actor, act: 'peek', top: topSide() }));
   if (!$('#b-panel .controls')) { $('#b-panel')._html = null; patch('b-panel', `<h2>${G.playTitle}</h2><ol class="order" id="p-order"></ol>${middle(null)}<div class="controls" id="p-ctl"></div>`); }
   patch('p-order', orderBar());
   patch('p-ctl', `<button type="button" data-act="auto" data-k="auto">${auto ? 'Pause' : 'Play'}</button><button type="button" data-act="next" data-k="next">Next</button><button type="button" data-act="fast" data-k="fast" class="${fast ? 'on' : ''}" aria-pressed="${fast}">Fast</button><button type="button" data-act="end" data-k="end">Skip</button>`);
@@ -355,9 +360,10 @@ async function playFrom(i) {
       try { if (ok()) await animateEvent(S, e, prev); } catch (x) { console.error(x); }
       if (!ok()) return;
     }
-    G.stage = 'done'; drawPlay(); $('#live').textContent = plain(say(e.text, e.view.units));
+    G.stage = 'done'; drawPlay(); $('#live').textContent = plain(say(e.text, e.view.units) + newsText(e));
     if (!calm.matches) react(mk(), e, prev);
-    await pause(calm.matches ? 1700 : e.dmg.length ? 1050 : e.kind === 'step' ? 620 : 760);
+    await pause(calm.matches ? 1700 : e.dmg.length ? 1050 : e.kind === 'step' && !e.news?.length ? 620 : 760);
+    if (ok() && !calm.matches && e.news?.length) await pause(e.dmg.length ? 850 : 400);
     if (!ok()) return;
     if (!auto && i < G.events.length - 1) return;
   }
@@ -393,7 +399,7 @@ function putBoard(html) {
 }
 function drawBattle() {
   if (!$('#battle')) app.innerHTML = battleShell();
-  const bt = $('#battle'); bt.className = `battle ph-${G.phase} side-${two() ? (G.phase === 'play' ? G.before.active : G.state.active) : G.me}`;
+  const bt = $('#battle'); bt.className = `battle ${fast ? 'isfast' : ''} ph-${G.phase} side-${two() ? (G.phase === 'play' ? G.before.active : G.state.active) : G.me}`;
   if (G.phase === 'play') return drawPlay();
   $('#b-cap').hidden = G.phase !== 'plan' && G.phase !== 'wait';
   if (G.phase === 'plan') { const x = planParts(); patch('b-cap', planCaption(x)); fitCaption(); putBoard(planBoard(x)); patch('b-panel', planPanel(x)); }
@@ -440,7 +446,7 @@ function play(before, events, after) {
   G.before = before; G.events = events; G.state = after; G.at = 0; G.stage = 'act'; G.draft = newDraft(); G.msg = '';
   G.playTitle = `Round ${before.round}. ${two() ? sideName(before.active) + "'s turn" : before.active === G.me ? 'Your turn' : (E.active(before, 1).some(u => E.dataOf(u).boss) ? "The boss's turn" : `${sideName(before.active)}'s turn`)}`;
   G.logBase = G.log.length;
-  G.log.push({ turn: true, text: G.playTitle }, ...events.map(e => ({ text: say(e.text, e.view.units) })));
+  G.log.push({ turn: true, text: G.playTitle }, ...events.map(e => ({ text: say(e.text, e.view.units) + newsText(e) })));
   if (!events.length) return next();
   // You already watched your own creatures move while planning, so playback starts at the first action.
   let from = 0; if (two() || before.active === G.me) while (from < events.length && ['step', 'swap'].includes(events[from].kind)) from++;

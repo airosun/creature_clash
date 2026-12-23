@@ -65,10 +65,18 @@ function makeUnit(id, uid, owner, lane, scale = 1) {
   if (lane != null) enter(u);
   return u;
 }
+// Everything that lands on a creature or lane, in order, until the next event carries it to the screen.
+//   { uid or null, side, lane, text, tone: good, bad or ground }
+let news = [];
+const note = (u, text, tone) => { if (!u.ko && u.lane != null) news.push({ uid: u.uid, side: u.owner, lane: u.lane, text, tone }); };
+const noteFx = (u, k) => note(u, FX_TEXT[k][0], HARMFUL.includes(k) ? 'bad' : 'good');
+// Takes an effect away, and says so. Losing a harmful one is good news.
+function shed(u, k) { if (!u.fx[k]) return; delete u.fx[k]; note(u, `${FX_TEXT[k][0]} removed`, HARMFUL.includes(k) ? 'good' : 'bad'); }
+const GROUND_NAME = { fire: 'Fire', ice: 'Ice', puddle: 'Puddle', light: 'Bright light', dark: 'Darkness', block: 'Walled off' };
 function enter(u) {
   u.lastLane = u.lane; u.hoard = 0; u.atkLane = null;
-  if (u.id === 'yeti') u.fx.unseen = { left: 1, foe: true };
-  if (u.id === 'golem') u.fx.clay = { left: 99 };
+  if (u.id === 'yeti') { u.fx.unseen = { left: 1, foe: true }; noteFx(u, 'unseen'); }
+  if (u.id === 'golem') { u.fx.clay = { left: 99 }; noteFx(u, 'clay'); }
 }
 const emptyLanes = () => [0, 1].map(() => Array.from({ length: LANES }, () => ({})));
 // mode: duel, waves or rush. In waves and rush, side 0 is the player and enemies arrive one wave at a time.
@@ -313,9 +321,9 @@ export function ordersError(s, orders) {
 /* ---------- playing a turn ---------- */
 const snapshot = s => clone({ units: s.units, tiles: s.tiles, active: s.active, round: s.round, swapCd: s.swapCd, wave: s.wave, waves: s.waves, intent: s.intent });
 export function resolveTurn(s0, orders = {}) {
-  const s = clone(s0), side = s.active, foe = 1 - side, events = [];
+  const s = clone(s0), side = s.active, foe = 1 - side, events = []; news = [];
   if (!bossOf(s, side)) { const err = ordersError(s, orders); if (err) return { error: err }; }
-  const ev = e => { events.push({ side, tiles: [], dmg: [], ...e, view: snapshot(s) }); };
+  const ev = e => { events.push({ side, tiles: [], dmg: [], ...e, news, view: snapshot(s) }); news = []; };
   const wasBroken = active(s, side).filter(u => u.broken);
   const T = { s, side, foe, ev, over: false };
 
@@ -333,28 +341,30 @@ export function resolveTurn(s0, orders = {}) {
     }
   }
   if (!T.over) endOfTurn(T, wasBroken);
-  finish(T);
+  finish(T); news = [];
   return { state: s, events };
 }
 
 function gain(s, u, n) { if (dataOf(u).boss || u.ko) return; u.charge = Math.min(R.full, u.charge + n * (u.lane != null && tile(s, u).ice && grounded(u) && u.id !== 'yeti' ? R.iceGain : 1)); }
+// A gain worth announcing. The charge every attack gives is not.
+function boost(s, u, n) { const was = Math.round(u.charge); gain(s, u, n); const d = Math.round(u.charge) - was; if (d) note(u, `+${d}% charge`, 'good'); }
 // Effects Caladrius took for someone else, waiting to be shown after the event that caused them.
 let taken = [];
 function addFx(s, u, name, turns, extra = {}) {
   if (HARMFUL.includes(name)) {
-    if (dataOf(u).boss && ['rooted', 'stone', 'charm', 'curse', 'stuck'].includes(name)) return false;
+    if (dataOf(u).boss && ['rooted', 'stone', 'charm', 'curse', 'stuck'].includes(name)) { note(u, 'Immune', 'good'); return false; }
     const bird = u.id !== 'caladrius' && !dataOf(u).boss && u.lane != null && active(s, u.owner).find(b => b.id === 'caladrius' && canAct(b) && Math.abs(b.lane - u.lane) <= 1);
-    if (bird) { bird.fx[name] = { left: Math.max(turns, bird.fx[name]?.left || 0) }; taken.push([bird, u, name, heal(bird, bird.max * R.sickness, bird)]); return false; }
-    if (u.fx.clay) { delete u.fx.clay; return false; }
+    if (bird) { bird.fx[name] = { left: Math.max(turns, bird.fx[name]?.left || 0) }; taken.push([bird, u, name, heal(bird, bird.max * R.sickness, bird, true)]); return false; }
+    if (u.fx.clay) { delete u.fx.clay; note(u, 'Living Clay blocks it', 'good'); return false; }
   }
   u.fx[name] = { left: Math.max(turns, u.fx[name]?.left || 0), ...extra };
-  return true;
+  noteFx(u, name); return true;
 }
 function showTaken(T) {
-  for (const [bird, u, name, n] of taken) if (!bird.ko) T.ev({ kind: 'debuff', side: bird.owner, text: `Take the Sickness: @${bird.uid} takes ${FX_TEXT[name][0].toLowerCase()} in place of @${u.uid}${n ? ` and heals ${n}` : ''}.`, tiles: [{ side: bird.owner, lane: bird.lane }] });
+  for (const [bird, u, name, n] of taken) if (!bird.ko) { noteFx(bird, name); if (n) note(bird, `+${n} HP`, 'good'); T.ev({ kind: 'debuff', side: bird.owner, text: `Take the Sickness: @${bird.uid} takes ${FX_TEXT[name][0].toLowerCase()} in place of @${u.uid}${n ? ` and heals ${n}` : ''}.`, tiles: [{ side: bird.owner, lane: bird.lane }] }); }
   taken = [];
 }
-function heal(u, n, by) { const h = Math.min(u.max - u.hp, Math.round(n)); u.hp += h; if (by) by.st.healed += h; return h; }
+function heal(u, n, by, quiet) { const h = Math.min(u.max - u.hp, Math.round(n)); u.hp += h; if (h && !quiet) note(u, `+${h} HP`, 'good'); if (by) by.st.healed += h; return h; }
 // Takes HP off and handles knockouts. Returns HP lost.
 function hurt(T, u, n, by, kos) {
   const lost = Math.min(u.hp, n); u.hp -= lost; u.st.taken += lost; if (by) by.st.dealt += lost;
@@ -368,19 +378,20 @@ function settle(T, kos) {
     if (u.id === 'phoenix' && !u.reborn) { u.reborn = true; u.ko = false; u.hp = Math.round(u.max * R.rebirth); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; fixStacks(s, u.owner); ev({ kind: 'rebirth', side: u.owner, text: `Rebirth: @${u.uid} rises from its ashes with ${u.hp} HP.`, tiles: where, actor: u.uid }); continue; }
     ev({ kind: 'ko', side: u.owner, text: `@${u.uid} is knocked out.`, tiles: where, uid: u.uid });
     u.lead = null; u.lane = null; u.fx = {}; u.broken = false; fixStacks(s, u.owner);
-    for (const b of [0, 1].flatMap(p => active(s, p))) if (b.id === 'banshee' && b.charge < R.full) { gain(s, b, R.wail); ev({ kind: 'heal', side: b.owner, text: `Death Wail charges @${b.uid}'s special to ${Math.round(b.charge)}%.`, tiles: [{ side: b.owner, lane: b.lane }] }); }
+    for (const b of [0, 1].flatMap(p => active(s, p))) if (b.id === 'banshee' && b.charge < R.full) { boost(s, b, R.wail); ev({ kind: 'heal', side: b.owner, text: `Death Wail charges @${b.uid}'s special to ${Math.round(b.charge)}%.`, tiles: [{ side: b.owner, lane: b.lane }] }); }
   }
 }
-function setGround(s, side, lane, kind, turns, { hell = false, own = false } = {}) {
+function setGround(s, side, lane, kind, turns, { hell = false, own = false, quiet = false } = {}) {
   const t = s.tiles[side][lane], n = turns + (own ? 1 : 0);
   if ((kind === 'ice' || kind === 'puddle') && t.fire?.hell) return;
   if (kind === 'fire') { delete t.puddle; delete t.ice; } if (kind === 'ice') { delete t.fire; delete t.puddle; } if (kind === 'puddle') { delete t.fire; delete t.ice; }
   if (kind === 'light') delete t.dark; if (kind === 'dark') delete t.light;
   t[kind] = { left: n, ...(hell || (kind === 'fire' && t.fire?.hell) ? { hell: true } : {}) };
+  if (!quiet) news.push({ uid: null, side, lane, text: t[kind].hell ? 'Hell fire' : GROUND_NAME[kind], tone: 'ground' });
 }
 
 // hits: [{ by, power, opt, v: { u, dir } }]. One event, whatever the number of attackers.
-function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, attackers = [lead], drain = 0, leech = 0 } = {}) {
+function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, attackers = [lead], drain = 0, leech = 0, passed = [] } = {}) {
   const { s, ev } = T, kos = [], by = new Map(), foe = 1 - lead.owner;
   for (const h of hits) {
     const { u } = h.v; if (u.ko) continue;
@@ -405,11 +416,12 @@ function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, atta
   for (const [u, r] of by) {
     if (r.amount) gain(s, u, R.hurtGain);
     if (u.ko || !r.amount) continue;
-    if (combo?.strip) for (const k of HELPFUL) delete u.fx[k];
-    const lose = combo?.drain || drain; if (lose && !dataOf(u).boss) u.charge = Math.max(0, u.charge - lose);
+    if (combo?.strip) for (const k of HELPFUL) shed(u, k);
+    const lose = combo?.drain || drain; if (lose && !dataOf(u).boss) { const was = Math.round(u.charge); u.charge = Math.max(0, u.charge - lose); const d = was - Math.round(u.charge); if (d) note(u, `-${d}% charge`, 'bad'); }
     if (attackers.some(a => a.id === 'kelpie')) addFx(s, u, 'stuck', 1);
     for (const [name, turns] of [...inflict, ...(combo?.inflict || [])]) addFx(s, u, name, turns);
   }
+  if (rows.length) for (const k of passed) shed(lead, k);
   for (const a of attackers) delete a.fx.sure;
   if (leech && rows.length) { const h = heal(lead, rows.reduce((n, r) => n + r.amount, 0) * leech, lead); if (h) notes.push(`@${lead.uid} heals ${h}.`); }
   if (rows.length) for (const a of attackers) gain(s, a, R.hitGain + Math.min(2, rows.length - 1) * R.extraGain);
@@ -425,7 +437,7 @@ function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, atta
 function snatch(T, a, rows) {
   for (const r of rows) {
     const v = get(T.s, r.uid), k = HELPFUL.find(f => has(v, f)); if (!k || r.splash) continue;
-    a.fx[k] = { ...v.fx[k], fresh: true }; delete v.fx[k];
+    a.fx[k] = { ...v.fx[k], fresh: true }; shed(v, k); noteFx(a, k);
     T.ev({ kind: 'heal', side: a.owner, text: `Snatch: @${a.uid} steals ${FX_TEXT[k][0]} from @${v.uid}.`, tiles: [{ side: a.owner, lane: a.lane }] });
   }
 }
@@ -437,8 +449,9 @@ function jointEffects(T, lead, combo, by, rows, attackers, kos) {
   if (combo.bounce) { const left = active(s, foe).filter(u => !hit.has(u)); if (left.length) extra(left.sort((a, b) => a.hp - b.hp)[0], combo.bounce); }
   for (const a of attackers) {
     if (combo.heal) heal(a, total * combo.heal / attackers.length, a);
-    if (combo.cleanse) for (const k of HARMFUL) delete a.fx[k];
-    if (combo.gain) gain(s, a, combo.gain);
+    if (combo.cleanse) for (const k of HARMFUL) shed(a, k);
+    if (combo.gain) boost(s, a, combo.gain);
+    if (combo.hasten && (a.cd.skill || a.cd.special)) note(a, 'Faster cooldowns', 'good');
     if (combo.hasten) for (const k of ['skill', 'special']) a.cd[k] = Math.max(0, a.cd[k] - combo.hasten);
     for (const b of [combo.buff, combo.buff2]) if (b) addFx(s, a, b[0], b[1], { fresh: true, ...(b[2] ? { val: b[2] } : {}) });
   }
@@ -489,7 +502,7 @@ function carryOff(T, u, v, mv) {
   const to = [0, 1, 2, 3, 4].filter(l => l !== v.lane && !inLane(s, foe, l).length && !s.tiles[foe][l].block).sort((a, b) => Math.abs(a - v.lane) - Math.abs(b - v.lane) || a - b)[0];
   const moved = to != null && pull(s, v, to, 9);
   for (const [k, n] of mv.inflict) addFx(s, v, k, n);
-  if (moved) T.ev({ kind: 'step', side: foe, text: `@${u.uid} drops @${v.uid} in lane ${to + 1}.`, tiles: [{ side: foe, lane: to }] });
+  if (moved || news.length) T.ev({ kind: moved ? 'step' : 'debuff', side: foe, text: moved ? `@${u.uid} drops @${v.uid} in lane ${to + 1}.` : `@${u.uid} has no open lane to drop @${v.uid} in.`, tiles: [{ side: foe, lane: v.lane }] });
   showTaken(T);
 }
 function useMove(T, u, a) {
@@ -498,14 +511,13 @@ function useMove(T, u, a) {
   if (a.kind !== 'basic') u.cd[a.kind] = (a.kind === 'special' ? Math.max(mv.cd, R.specialCd) : mv.cd) + 1;
   if (a.kind === 'special') u.charge = 0;
   const base = { actor: u.uid, move: `${u.id}.${a.kind}`, type: d.type, from: u.lane, text: `@${u.uid} uses ${mv.name}.` };
-  if (mv.gain) gain(s, u, mv.gain);
+  if (mv.gain) boost(s, u, mv.gain);
   if (!mv.power) { support(T, u, mv, a.target, base); return acted(T, u, false); }
   const lanes = mv.aim === 'random3' ? pickN(s, [0, 1, 2, 3, 4], 3).sort() : aimLanes(u, mv, a.target), from = u.lane;
   const vs = victims(s, foe, u.lane, lanes), pow = powerOf(s, u, mv);
   const hits = vs.map(v => ({ by: u, power: pow * finisher(mv, v.u), opt: {}, v })), sick = mv.passOn ? HARMFUL.filter(k => has(u, k)).map(k => [k, u.fx[k].left]) : [];
   if (has(u, 'twin')) hits.push(...vs.map(v => ({ by: u, power: pow * finisher(mv, v.u) / 2, opt: {}, v })));
-  const rows = strike(T, u, hits, { ...base, tiles: lanes.map(l => ({ side: foe, lane: l })) }, { brk: mv.brk || 0, inflict: mv.carry ? [] : [...(mv.inflict || []), ...sick], drain: mv.drain || 0, leech: mv.leech || 0 });
-  if (sick.length && rows.length) for (const [k] of sick) delete u.fx[k];
+  const rows = strike(T, u, hits, { ...base, tiles: lanes.map(l => ({ side: foe, lane: l })) }, { brk: mv.brk || 0, inflict: mv.carry ? [] : [...(mv.inflict || []), ...sick], drain: mv.drain || 0, leech: mv.leech || 0, passed: sick.map(([k]) => k) });
   if (mv.carry) for (const r of rows) carryOff(T, u, get(s, r.uid), mv);
   // Ground effects land after the damage.
   const burn = mv.igniteRandom ? pickN(s, [0, 1, 2, 3, 4], mv.igniteRandom).map(l => [l, 'fire', 2]) : mv.ground ? lanes.map(l => [l, ...mv.ground]) : [];
@@ -535,10 +547,10 @@ function support(T, u, mv, target, base) {
     return showTaken(T);
   }
   for (const x of who) {
-    if (mv.cleanse) for (const k of HARMFUL) delete x.fx[k];
+    if (mv.cleanse) for (const k of HARMFUL) shed(x, k);
     if (mv.heal) { const n = heal(x, x.max * mv.heal, u); bits.push(`@${x.uid} heals ${n}`); }
     if (mv.buff) { addFx(s, x, mv.buff[0], mv.buff[1], { fresh: true, val: mv.buff[2] }); }
-    if (mv.allyGain) gain(s, x, mv.allyGain);
+    if (mv.allyGain) boost(s, x, mv.allyGain);
   }
   for (const [k, n] of mv.self || []) addFx(s, u, k, n, { fresh: true });
   if (!bits.length && mv.aim !== 'self') bits.push(`${who.map(x => `@${x.uid}`).join(', ')} ${who.length > 1 ? 'are' : 'is'} strengthened`.replace('strengthened', { snow: 'shielded', veil: 'veiled' }[mv.buff[0]] || 'strengthened'));
@@ -588,8 +600,8 @@ function endOfTurn(T, wasBroken) {
   }
   for (const u of active(s, side)) {
     if (!canAct(u)) continue;
-    if (u.id === 'scarab') { const lit = tile(s, u).light; setGround(s, side, u.lane, 'light', Math.max(1, (lit?.left || 0) - 1), { own: true }); if (!lit) ev({ kind: 'ground', text: `Rising Sun: @${u.uid} fills its lane with bright light.`, tiles: [{ side, lane: u.lane }], type: 'Light' }); }
-    if (u.id === 'unicorn') for (const x of active(s, side)) { if (x === u || Math.abs(x.lane - u.lane) > 1) continue; const k = HARMFUL.find(f => has(x, f)); if (k) { delete x.fx[k]; ev({ kind: 'heal', text: `Purifying Horn removes ${FX_TEXT[k][0].toLowerCase()} from @${x.uid}.`, tiles: [{ side, lane: x.lane }] }); } }
+    if (u.id === 'scarab') { const lit = tile(s, u).light; setGround(s, side, u.lane, 'light', Math.max(1, (lit?.left || 0) - 1), { own: true, quiet: !!lit }); if (!lit) ev({ kind: 'ground', text: `Rising Sun: @${u.uid} fills its lane with bright light.`, tiles: [{ side, lane: u.lane }], type: 'Light' }); }
+    if (u.id === 'unicorn') for (const x of active(s, side)) { if (x === u || Math.abs(x.lane - u.lane) > 1) continue; const k = HARMFUL.find(f => has(x, f)); if (k) { shed(x, k); ev({ kind: 'heal', text: `Purifying Horn removes ${FX_TEXT[k][0].toLowerCase()} from @${x.uid}.`, tiles: [{ side, lane: x.lane }] }); } }
     if (u.id === 'thunderbird') { const l = Math.floor(rnd(s) * LANES), kos = [], v = inLane(s, foe, l), rows = v.map(x => ({ uid: x.uid, amount: hurt(T, x, R.storm, u, kos), mult: 1 })); ev({ kind: 'effect', side: foe, text: `Storm Herald: lightning strikes enemy lane ${l + 1}. ${rows.length ? rows.map(r => `@${r.uid} takes ${r.amount}`).join('. ') + '.' : 'It hits nobody.'}`, tiles: [{ side: foe, lane: l }], dmg: rows, type: 'Sky' }); settle(T, kos); }
   }
   // Effects on this side count down, then Medusa's gaze lands for the next turn.
@@ -602,14 +614,14 @@ function endOfTurn(T, wasBroken) {
   for (const t of s.tiles[side]) for (const k of Object.keys(t)) if (--t[k].left <= 0) delete t[k];
   for (const u of s.units) if (u.owner === side) for (const k of ['skill', 'special', 'joint']) if (u.cd[k]) u.cd[k]--;
   if (s.swapCd[side]) s.swapCd[side]--;
-  for (const u of wasBroken) if (!u.ko && u.broken) { u.broken = false; u.brk = dataOf(u).brk; if (!dataOf(u).boss) u.fx.steady = { left: 1 }; ev({ kind: 'recover', text: `@${u.uid} recovers and its break bar refills.${dataOf(u).boss ? '' : ' It is steady until its next turn ends.'}`, tiles: u.lane == null ? [] : [{ side, lane: u.lane }] }); }
+  for (const u of wasBroken) if (!u.ko && u.broken) { u.broken = false; u.brk = dataOf(u).brk; if (!dataOf(u).boss) { u.fx.steady = { left: 1 }; noteFx(u, 'steady'); } ev({ kind: 'recover', text: `@${u.uid} recovers and its break bar refills.${dataOf(u).boss ? '' : ' It is steady until its next turn ends.'}`, tiles: u.lane == null ? [] : [{ side, lane: u.lane }] }); }
   if (bossOf(s, 1) && side === 1 && !(s.intent?.wound)) setIntent(s);
 }
 function finish(T) {
   const { s, ev } = T;
   const alive = p => s.units.some(u => u.owner === p && !u.ko);
   if (alive(0) && !alive(1) && s.wave && s.wave < s.waves) {
-    for (const u of s.units) if (u.owner === 0) { if (!u.ko) heal(u, u.max * 0.35); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; }
+    for (const u of s.units) if (u.owner === 0) { if (!u.ko) heal(u, u.max * 0.35, null, true); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; }
     fill(T, 0); spawnWave(s);
     s.active = s.first = 0; s.turn++; s.round++;
     ev({ kind: 'wave', side: 1, text: s.order[s.wave - 1] ? `${BOSSES[s.order[s.wave - 1]].name} appears!` : `Wave ${s.wave} of ${s.waves} begins.`, tiles: active(s, 1).map(u => ({ side: 1, lane: u.lane })) });
