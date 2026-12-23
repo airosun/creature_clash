@@ -18,6 +18,7 @@ export const FIELD = 3;        // creatures on the field per side
 // Player names reach other people's screens, so only letters, numbers and a little punctuation get through.
 export const cleanName = x => [...(typeof x === 'string' ? x : '').slice(0, 80).normalize('NFC').replace(/[^\p{L}\p{M}\p{N} '._-]/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 14).join('').trim();
 export const TEAM_SIZE = 4;
+export const POOL_SIZE = 6;           // against another side, each picks 6 in secret, sees the other 6, then fields 4 of its own
 
 export const RULES = {
   scale: 0.5,                        // overall damage. Lower makes battles longer

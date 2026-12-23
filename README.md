@@ -1,6 +1,6 @@
 # Creature Clash
 
-A lane battler with creatures from mythology. Each side has 5 lanes, 3 creatures on the field and 1 in reserve.
+A lane battler with creatures from mythology. Each side has 5 lanes, 3 creatures on the field and 1 in reserve. Against the CPU or another player, both sides secretly lock in 6 creatures, see each other's 6, then secretly field 4 of them.
 
 The earlier 2x3 grid version is on the `grid-version` branch.
 

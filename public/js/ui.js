@@ -1,9 +1,9 @@
-import { CREATURES, BOSSES, TYPES, TYPE_NAMES, RULES, TEAM_SIZE, AIM_TEXT, DIFFICULTY, cleanName } from './data.js';
+import { CREATURES, BOSSES, TYPES, TYPE_NAMES, RULES, TEAM_SIZE, POOL_SIZE, AIM_TEXT, DIFFICULTY, cleanName } from './data.js';
 import { PAIRS, TRIOS, comboOf, comboText } from './joint.js';
 import * as E from './engine.js';
 import { icon } from './icons.js';
 import { makeStage, animateEvent, react } from './anim.js';
-import { botOrders, randomTeam } from './bot.js';
+import { botOrders, botTeam, randomPool } from './bot.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), dlg = $('#dlg');
@@ -13,7 +13,7 @@ const store = {
   set(k, v, box = 'localStorage') { try { if (v == null) window[box].removeItem('ccl-' + k); else window[box].setItem('ccl-' + k, JSON.stringify(v)); } catch { /* storage is optional */ } },
 };
 // mode: cpu, waves, rush, two, online
-const fresh = () => ({ screen: 'home', mode: 'cpu', me: 0, p: 0, names: ['', ''], teams: [[], []], focus: 'dragon', state: null, draft: null, sel: null, msg: '', log: [], events: [], at: 0 });
+const fresh = () => ({ screen: 'home', mode: 'cpu', me: 0, p: 0, names: ['', ''], step: 'solo', next: null, pools: [[], []], teams: [[], []], focus: 'dragon', state: null, draft: null, sel: null, msg: '', log: [], events: [], at: 0 });
 let G = fresh();
 let level = store.get('level', 'normal'), fast = store.get('fast', false), auto = true;
 let playing = 0;            // changes whenever playback is interrupted
@@ -107,8 +107,8 @@ const seg = (act, list, on) => `<div class="seg" role="group">${list.map(([id, n
 const levels = () => seg('level', Object.entries(DIFFICULTY).map(([k, d]) => [k, d.name]), level);
 const homeScreen = () => `<div class="home"><div class="frieze" aria-hidden="true">${Object.keys(CREATURES).map(id => `<span>${icon(id)}</span>`).join('')}</div>
   <h2>Three creatures, five lanes, one weak spot to find</h2>
-  <p>Pick 4 creatures from mythology. Line up your attacks, break the enemy's guard and join forces.</p>
-  <div class="modes">${[['cpu', 'Play against the CPU', 'One battle, 4 against 4', 'main'], ['online', 'Play online', 'Share a 4-letter code with a friend', 'main'], ['waves', 'Waves and a boss', 'Two teams, then a boss'], ['rush', 'Boss rush', 'All 6 bosses in a row'], ['two', 'Two players, one device', 'Take turns on this screen'], ['dex', 'Creature Dex', 'Every creature and boss']].map(([id, n, d, c = '']) => `<button type="button" class="${c}" data-act="mode" data-id="${id}" data-k="mode-${id}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>`;
+  <p>Choose creatures from mythology. Line up your attacks, break the enemy's guard and join forces.</p>
+  <div class="modes">${[['cpu', 'Play against the CPU', 'Pick 6, see theirs, fight with 4', 'main'], ['online', 'Play online', 'Share a 4-letter code with a friend', 'main'], ['waves', 'Waves and a boss', 'Two teams, then a boss'], ['rush', 'Boss rush', 'All 6 bosses in a row'], ['two', 'Two players, one device', 'Take turns on this screen'], ['dex', 'Creature Dex', 'Every creature and boss']].map(([id, n, d, c = '']) => `<button type="button" class="${c}" data-act="mode" data-id="${id}" data-k="mode-${id}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>`;
 const card = (c, on, tag = '') => `<button type="button" class="card ${tag ? 'in' : ''} ${on ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${on}">${icon(c.id)}<b>${c.name}</b><span class="el-${c.type}">${icon(c.type)} ${c.type}</span>${tag ? `<em>${tag}</em>` : ''}</button>`;
 const num = c => (c.boss ? `B${c.no}` : `No. ${String(c.no).padStart(2, '0')}`);
 const bulk = c => c.hp + c.pa + c.sa + c.pd + c.sd;
@@ -146,29 +146,53 @@ function dexScreen() {
   <section class="detail">${head(f)}${sheet(f)}</section></div></div>`}`;
 }
 const head = (f, extra = '') => `<div class="detail-head"><span class="portrait">${icon(f.id)}</span><div><span class="no">${num(f)}</span><h2>${f.name}</h2>${f.about ? `<p>${f.about}</p>` : typeTag(f.type)}</div>${extra}</div>`;
+// Choosing a team. solo: 4 straight away, for waves and bosses. Otherwise draft: 6 in secret, then form: 4 of those, knowing the other 6.
+const versus = () => !['waves', 'rush'].includes(G.mode);
+const picked = () => (G.step === 'draft' ? G.pools[G.p] : G.teams[G.p].map(x => x.id));
+const most = () => (G.step === 'draft' ? POOL_SIZE : TEAM_SIZE);
+const setupError = () => (G.step === 'draft' ? E.poolError(G.pools[G.p]) : E.teamError(G.teams[G.p], G.step === 'form' ? G.pools[G.p] : null));
+const foeName = p => (two() || named(p) ? playerName(p) : G.mode === 'online' ? 'Your opponent' : 'The CPU');
 function setupScreen() {
-  const t = G.teams[G.p], f = CREATURES[G.focus], mine = t.find(x => x.id === G.focus), err = E.teamError(t), online = G.mode === 'online';
-  const title = two() ? `${sideName(G.p)}, choose your team` : 'Choose your team';
+  const draft = G.step === 'draft', form = G.step === 'form', t = G.teams[G.p], ids = picked(), f = CREATURES[G.focus], mine = ids.includes(G.focus), full = ids.length >= most(), err = setupError(), online = G.mode === 'online';
+  const what = draft ? 'choose 6 creatures' : form ? 'choose 4 for battle' : 'choose your team', title = two() ? `${sideName(G.p)}, ${what}` : cap(what), own = !form || G.pools[G.p].includes(G.focus);
+  const tag = c => { if (draft) return ids.includes(c.id) ? 'Picked' : ''; const x = t.find(y => y.id === c.id); return x ? (x.lane == null ? 'Reserve' : `Lane ${x.lane + 1}`) : ''; };
+  const pool = form ? G.pools[G.p].map(id => CREATURES[id]) : Object.values(CREATURES), hint = draft ? 'Your picks stay secret until both sides lock in. Then you see each other\'s 6 and choose 4 to fight with.' : 'Three start on the lanes and one waits in reserve.';
+  const button = !own ? '' : `<button type="button" class="${mine ? '' : 'main'}" data-act="toggle" data-k="toggle" ${!mine && full ? 'disabled' : ''}>${mine ? (draft ? 'Remove from your 6' : 'Remove from team') : full ? (draft ? 'Your 6 are full' : 'Team is full') : draft ? 'Add to your 6' : 'Add to team'}</button>`;
+  const go = online ? `Lock in ${draft ? 'your 6' : 'your team'}` : draft ? 'Lock in your 6' : two() && G.p === 0 ? 'Lock in your team' : 'Start battle';
   return `<div class="setup side-${G.p}"><section class="roster"><h2>${title}</h2>
-    ${online ? roomNote() : `<p class="hint">Pick ${TEAM_SIZE}. Three start on the lanes and one waits in reserve.</p>`}
-    <div class="cards">${Object.values(CREATURES).map(c => { const x = t.find(y => y.id === c.id); return card(c, G.focus === c.id, x ? (x.lane == null ? 'Reserve' : `Lane ${x.lane + 1}`) : ''); }).join('')}</div></section>
-  <section class="detail">${head(f, `<button type="button" class="${mine ? '' : 'main'}" data-act="toggle" data-k="toggle" ${!mine && t.length >= TEAM_SIZE ? 'disabled' : ''}>${mine ? 'Remove from team' : t.length >= TEAM_SIZE ? 'Team is full' : 'Add to team'}</button>`)}${sheet(f)}</section>
-  <section class="lineup">${['waves', 'rush'].includes(G.mode) ? '' : `<label class="pick name"><span>${two() ? `Player ${G.p + 1}'s name` : 'Your name'} (optional)</span><input type="text" data-name data-k="name" maxlength="14" autocomplete="off" spellcheck="false" value="${G.names[G.p]}" placeholder="Player ${G.p + 1}"></label>`}<h3>Your lineup</h3>
+    ${online ? roomNote() : ''}<p class="hint">${hint}</p>
+    <div class="cards ${form ? 'six' : ''}">${pool.map(c => card(c, G.focus === c.id, tag(c))).join('')}</div>
+    ${form ? `<div class="foes side-${1 - G.p}"><h3>${foeName(1 - G.p)}'s 6</h3><p class="hint">Any 4 of these will face you. Tap one to read about it.</p><div class="cards six">${G.pools[1 - G.p].map(id => card(CREATURES[id], G.focus === id && !own).replace('data-k="c-', 'data-k="o-')).join('')}</div></div>` : ''}</section>
+  <section class="detail">${head(f, button)}${sheet(f)}</section>
+  <section class="lineup">${versus() && !form ? `<label class="pick name"><span>${two() ? `Player ${G.p + 1}'s name` : 'Your name'} (optional)</span><input type="text" data-name data-k="name" maxlength="14" autocomplete="off" spellcheck="false" value="${G.names[G.p]}" placeholder="Player ${G.p + 1}"></label>` : ''}
+    ${draft ? `<h3>Your 6</h3><div class="slots s${G.p}">${Array.from({ length: POOL_SIZE }, (_, i) => (ids[i] ? `<button type="button" class="sq ${ids[i] === G.focus ? 'sel' : ''}" data-act="focus" data-id="${ids[i]}" data-k="s-${i}" aria-label="${CREATURES[ids[i]].name}">${icon(ids[i], 'fig')}</button>` : '<span class="sq" aria-hidden="true"></span>')).join('')}</div>` : `<h3>Your lineup</h3>
     <div class="minirow s${G.p}">${LANES.map(l => { const c = t.find(x => x.lane === l); return `<button type="button" class="sq ${c && c.id === G.focus ? 'sel' : ''}" data-act="place" data-q="${l}" ${c ? `data-id="${c.id}"` : ''} data-k="p-${l}" aria-label="Lane ${l + 1}${c ? ', ' + CREATURES[c.id].name : ', open'}"><span class="ln">${l + 1}</span>${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
     <p class="res">Reserve: ${t.filter(x => x.lane == null).map(x => `<button type="button" data-act="focus" data-id="${x.id}" data-res="1" data-k="r-${x.id}" class="${x.id === G.focus ? 'on' : ''}">${icon(x.id)} ${CREATURES[x.id].name}</button>`).join('') || 'nobody yet'}</p>
-    <p class="hint">${G.msg || (mine ? `Drag creatures between lanes, or tap a lane to put ${f.name} there.` : 'Tap a creature to read about it. Add it, then drag it to a lane.')}</p>
-    ${G.mode === 'cpu' || G.mode === 'waves' ? `<h3>Difficulty</h3>${levels()}` : ''}
-    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${online ? 'Lock in team' : two() && G.p === 0 ? `Next: ${playerName(1)} picks` : 'Start battle'}</button>
-    ${err ? `<p class="hint">${err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">Fill with a random team</button></section></div>`;
+    <p class="hint">${G.msg || (mine ? `Drag creatures between lanes, or tap a lane to put ${f.name} there.` : 'Tap a creature to read about it. Add it, then drag it to a lane.')}</p>`}
+    ${draft && G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}
+    ${G.mode === 'cpu' && !form || G.mode === 'waves' ? `<h3>Difficulty</h3>${levels()}` : ''}
+    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${go}</button>
+    ${err ? `<p class="hint">${draft ? `${ids.length} of ${POOL_SIZE} picked.` : err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">${draft ? 'Fill with random creatures' : 'Fill with a random team'}</button></section></div>`;
 }
+// Both sixes, side by side, the moment they are locked in.
+const revealScreen = () => { const me = two() ? 0 : G.me, order = [me, 1 - me], who = p => (!two() && p === G.me ? 'Your 6' : `${foeName(p)}'s 6`);
+  return `<div class="reveal"><h2>Both sides are locked in</h2><div class="sides">${order.map((p, k) => `<section class="side-${p}"><h3 class="t${p}">${who(p)}</h3><div class="slots s${p}">${G.pools[p].map((id, i) => `<span class="sq" style="--i:${k * 6 + i}">${icon(id, 'fig')}<b>${CREATURES[id].name}</b><small class="el-${CREATURES[id].type}">${icon(CREATURES[id].type)} ${CREATURES[id].type}</small></span>`).join('')}</div></section>`).join('')}</div>
+  <p>${two() ? `Each of you now chooses 4 in secret. ${playerName(0)} goes first, so ${playerName(1)}, look away.` : 'Now choose the 4 you will fight with, and where they start.'}</p><button type="button" class="main" data-act="toform" data-k="toform">${two() ? `${playerName(0)} is ready to choose` : 'Choose your 4'}</button></div>`; };
+// Two players on one device: covers the screen while it changes hands.
+const handoffScreen = () => `<div class="pass"><h2>Pass to ${playerName(G.next.p)}</h2><p>${G.next.p ? `${playerName(0)} is locked in. ` : ''}${playerName(G.next.p)} chooses next, in secret.</p><button type="button" class="main" data-act="taken" data-k="taken">I'm ${playerName(G.next.p)}</button></div>`;
+function goForm(p) {
+  G.step = 'form'; G.p = p; G.screen = 'setup'; G.msg = ''; G.teams[p] = G.teams[p].filter(x => G.pools[p].includes(x.id)); G.focus = G.pools[p][0];
+}
+function goDraft(p) { G.step = 'draft'; G.p = p; G.screen = 'setup'; G.msg = ''; G.focus = G.pools[p][0] || 'dragon'; }
+const savedPool = () => { const p = store.get('pool', null); return p && !E.poolError(p) ? p : []; };
 
 /* ---------- online screens ---------- */
 const roomLink = () => `${location.origin}${location.pathname}#${net.code}`;
-const roomNote = () => { const o = net?.view?.players[1 - G.me]; return `<p class="room">Room <b>${net.code}</b> ${o?.joined ? (o.ready ? 'Your opponent has locked in a team.' : 'Your opponent is choosing a team.') : 'Send this code to a friend.'} <button type="button" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button></p>`; };
+const roomNote = () => { const o = net?.view?.players[1 - G.me]; return `<p class="room">Room <b>${net.code}</b> ${o?.joined ? (o.ready ? 'Your opponent is locked in.' : 'Your opponent is choosing.') : 'Send this code to a friend.'} <button type="button" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button></p>`; };
 const lobbyScreen = () => `<div class="pass"><h2>Play online</h2><button type="button" class="main" data-act="create" data-k="create">Create a room</button><p>or join a friend's room</p>
   <form data-form="join"><label for="code">Room code</label><input id="code" name="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${G.code || ''}"><button type="submit">Join</button></form>${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>`;
-const waitScreen = () => { const o = net.view?.players[1 - G.me]; return `<div class="pass"><h2>${o?.joined ? 'Your opponent is choosing a team' : 'Waiting for a friend to join'}</h2><p class="bigcode">${net.code}</p><p>${o?.joined ? 'The battle starts as soon as they lock in.' : 'They choose Play online and type this code, or open your link.'}</p>
-  <div class="btns"><button type="button" class="main" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button><button type="button" data-act="unlock" data-k="unlock">Change my team</button></div></div>`; };
+const waitScreen = () => { const o = net.view?.players[1 - G.me]; return `<div class="pass"><h2>${o?.joined ? `${foeName(1 - G.me)} is choosing ${G.step === 'form' ? '4 for battle' : '6 creatures'}` : 'Waiting for a friend to join'}</h2><p class="bigcode">${net.code}</p><p>${o?.joined ? (G.step === 'form' ? 'The battle starts as soon as they lock in.' : 'You will see each other\'s 6 as soon as they lock in.') : 'They choose Play online and type this code, or open your link.'}</p>
+  <div class="btns"><button type="button" class="main" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button><button type="button" data-act="unlock" data-k="unlock">Change my picks</button></div></div>`; };
 
 /* ---------- board ---------- */
 const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
@@ -422,7 +446,6 @@ function planCaption(x) {
 /* ---------- running a battle ---------- */
 function startBattle() {
   const seed = (Math.random() * 2 ** 31) | 0, mode = ['waves', 'rush'].includes(G.mode) ? G.mode : 'duel';
-  if (G.mode === 'cpu') G.teams[1] = randomTeam();
   G.state = E.createBattle({ teams: [G.teams[0], mode === 'duel' ? G.teams[1] : null], seed, mode, difficulty: level });
   enterBattle();
 }
@@ -482,7 +505,7 @@ async function call(fn, body = {}) {
   const x = await r.json().catch(() => ({ error: 'The server sent something unexpected. Try again.' })); if (!r.ok) throw Object.assign(new Error(x.error), { status: r.status }); return x;
 }
 function connect(seat) {
-  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', me: seat.side, p: seat.side, screen: 'setup' }; G.names[G.me] = cleanName(store.get('name', ''));
+  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', me: seat.side, p: seat.side, screen: 'setup', step: 'draft' }; G.names[G.me] = cleanName(store.get('name', '')); G.pools[G.me] = savedPool();
   store.set('seat', seat, 'sessionStorage'); if (location.hash) history.replaceState(null, '', location.pathname);
   openStream(); render();
 }
@@ -494,7 +517,14 @@ function openStream() {
 }
 function onView(v) {
   if (!net) return; const first = net.view == null; net.view = v;
-  if (!v.state) { net.seq = v.seq; if (G.screen === 'battle') { G.screen = 'setup'; playing++; } if (first && v.myTeam) G.teams[G.p] = v.myTeam; G.screen = v.myTeam ? 'waiting' : 'setup'; return render(); }
+  if (!v.state) {
+    net.seq = v.seq; if (G.screen === 'battle') { G.screen = 'setup'; playing++; }
+    if (v.pools) {
+      G.pools = v.pools; if (first && v.myTeam) G.teams[G.me] = v.myTeam;
+      if (v.myTeam) { G.step = 'form'; G.screen = 'waiting'; } else if (G.step === 'draft') { G.step = 'reveal'; G.screen = 'reveal'; } else if (G.step === 'form') { if (G.screen === 'waiting') G.screen = 'setup'; }
+    } else { if (v.myPool) G.pools[G.me] = v.myPool; if (G.step !== 'draft') goDraft(G.me); G.screen = v.myPool ? 'waiting' : 'setup'; }
+    return render();
+  }
   if (v.seq === net.seq) { if (G.screen === 'battle' && ['wait', 'over'].includes(G.phase)) render(); return; }
   if (first && v.state.turn > 1) { net.seq = v.seq; G.state = v.state; return enterBattle(); }
   if (G.screen === 'battle' && ['play', 'coin'].includes(G.phase)) { net.queued = v; return; }
@@ -528,6 +558,7 @@ const typesDialog = () => openDialog(`<h2>Types</h2><div class="bigwheel">${type
 function laneDialog(s, p, l) { const t = s.tiles[p][l]; openDialog(`<h2>Lane ${l + 1}</h2>${Object.keys(t).map(k => `<p>${E.LANE_TEXT[k]} ${t[k].left} turn${t[k].left > 1 ? 's' : ''} left.${t[k].hell ? ' This is hell fire, which water and ice cannot put out.' : ''}</p>`).join('') || '<p>Nothing here.</p>'}`); }
 const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <p>Knock out all 4 enemy creatures. Each side has 3 on the field and 1 in reserve, spread over 5 lanes.</p>
+  <h3>Choosing a team</h3><p>Against the CPU or another player, both sides secretly choose 6 creatures. Once both are locked in, the sixes are revealed. Each side then chooses 4 of its own 6 and where they start, and the other side finds out when the battle begins. Both sides can have the same creature. For waves and bosses you choose 4 right away.</p>
   <h3>Your turn</h3><p>Sides take turns. First move: drag any creature to any open lane, or tap it and tap the lane. Drop it on an ally to start a joint attack, with the ally as leader. Drag your reserve onto a creature to swap them. Press and hold any creature, on either side, to see its stats, or use the Stats button. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
   <h3>Attacks</h3><p>Each creature has a basic attack that follows its arrows, a skill with a cooldown, and a special. The special charges when the creature lands attacks, gets hit, or uses certain skills. Creatures attack with whichever is higher, physical or special attack, against the matching defense. Any attack has a 10% chance of a critical hit for 50% more damage.</p>
   <h3>Effects</h3><p>A creature shows an icon for every effect on it: red for harmful, green for helpful.</p><ul class="fxs glossary">${[...E.HARMFUL, ...Object.keys(E.FX_TEXT).filter(k => !bad(k))].map(k => `<li>${fxIcon(k)} <b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>
@@ -541,7 +572,7 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <h3>Long battles</h3><p>In 4 against 4 battles, all damage grows by 10% each round after round ${RULES.duskRound}.</p>`);
 
 /* ---------- drawing and input ---------- */
-const SCREENS = { home: homeScreen, dex: dexScreen, setup: setupScreen, lobby: lobbyScreen, waiting: waitScreen };
+const SCREENS = { home: homeScreen, dex: dexScreen, setup: setupScreen, reveal: revealScreen, handoff: handoffScreen, lobby: lobbyScreen, waiting: waitScreen };
 let lastScreen = '';
 function render() {
   const fit = G.screen === 'battle';
@@ -553,7 +584,7 @@ function render() {
   lastScreen = G.screen;
 }
 const goHome = () => { if (net) leave(); playing++; G = fresh(); render(); };
-const fillRandom = t => { while (t.length < TEAM_SIZE) { const pool = Object.keys(CREATURES).filter(id => !t.some(x => x.id === id)); addTo(t, pool[Math.floor(Math.random() * pool.length)]); } };
+const fillRandom = (t, from) => { while (t.length < TEAM_SIZE) { const pool = from.filter(id => !t.some(x => x.id === id)); addTo(t, pool[Math.floor(Math.random() * pool.length)]); } };
 function addTo(t, id) { const open = [2, 0, 4, 1, 3].find(l => !t.some(x => x.lane === l)); t.push({ id, lane: t.filter(x => x.lane != null).length < 3 ? open : null }); }
 
 function placeAt(id, q) {
@@ -597,7 +628,7 @@ function dragSource(e) {
     const near = e.target.closest('[data-fig], [data-plate]'), uid = near ? near.dataset.fig || near.dataset.plate : us[0].uid;
     return { kind: 'move', uid, id: E.get(m, uid).id, el: tile.querySelector(`[data-fig="${uid}"]`) };
   }
-  if (G.screen !== 'setup') return null;
+  if (G.screen !== 'setup' || G.step === 'draft' || e.target.closest('.foes')) return null;
   const el = e.target.closest('.minirow .sq[data-id], .res button, .roster .card'); if (!el || el.matches('.card') && e.pointerType !== 'mouse') return null;
   return { kind: 'team', id: el.dataset.id, el: el.querySelector('.icon') };
 }
@@ -656,13 +687,15 @@ for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, () 
 document.addEventListener('contextmenu', e => { const uid = holdUid(e); if (uid || e.target.closest?.('#b-board')) { e.preventDefault(); if (uid && e.pointerType !== 'touch' && !hold) statsDialog(uid); } });
 document.addEventListener('dragstart', e => e.preventDefault());
 
+// Adds or removes the creature on show.
+function flipPick() { if (G.step === 'draft') { const p = G.pools[G.p], k = p.indexOf(G.focus); if (k >= 0) p.splice(k, 1); else if (p.length < POOL_SIZE) p.push(G.focus); G.msg = ''; return render(); } const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus); if (i >= 0) { const [x] = t.splice(i, 1), r = t.find(y => y.lane == null); if (x.lane != null && r) r.lane = x.lane; } else if (t.length < TEAM_SIZE) addTo(t, G.focus); G.msg = ''; render(); }
 const savedNames = m => (['cpu', 'two'].includes(m) ? [cleanName(store.get('name', '')), m === 'two' ? cleanName(store.get('name2', '')) : ''] : ['', '']);
 const ACT = {
   landed: () => { if (G.phase === 'coin') next(); },
   rules: rulesDialog, close: () => dlg.close(),
   restart: () => { if (G.screen === 'battle' && G.phase !== 'over') openDialog(`<h2>Quit this battle?</h2><p>${G.mode === 'online' ? 'You will leave the room and your opponent cannot continue.' : 'Your progress in this battle is lost.'}</p><div class="btns"><button type="button" class="main" data-act="quit">Quit</button><button type="button" data-act="close">Keep playing</button></div>`); else goHome(); },
   quit: () => { dlg.close(); goHome(); },
-  mode: d => { const m = d.id; if (m === 'dex') { dex = freshDex(); G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m) }; const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } render(); },
+  mode: d => { const m = d.id; if (m === 'dex') { dex = freshDex(); G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m) }; if (versus()) { G.pools[0] = savedPool(); goDraft(0); } else { const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } } render(); },
   level: d => { level = d.id; store.set('level', level); render(); },
   part: d => { dex.part = d.id; if (d.id !== 'bosses' && dex.sort === 'brk') dex.sort = 'no'; dex.arrows = ''; if (d.id === 'joint') return render(); const l = dexList(); if (!l.some(c => c.id === G.focus)) G.focus = (l[0] || Object.values(d.id === 'bosses' ? BOSSES : CREATURES)[0]).id; render(); },
   dexdir: () => { dex.down = !dex.down; render(); },
@@ -671,18 +704,23 @@ const ACT = {
   jtype: d => { G.jtype = d.id; if (dlg.open) { const y = dlg.scrollTop; typesDialog(); dlg.scrollTop = y; dlg.querySelector(`[data-k="jtype-${d.id}"]`)?.focus({ preventScroll: true }); } else render(); },
   showlog: () => { G.showLog = !G.showLog; G.msg = ''; render(); const l = $('#p-log'); l.scrollTop = l.scrollHeight; },
   focus: d => { G.focus = d.id; G.msg = ''; render(); if (innerWidth <= 760 && $('.detail')) $('.detail').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); },
-  toggle: () => { const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus); if (i >= 0) { const [x] = t.splice(i, 1), r = t.find(y => y.lane == null); if (x.lane != null && r) r.lane = x.lane; } else if (t.length < TEAM_SIZE) addTo(t, G.focus); G.msg = ''; render(); },
+  toggle: () => { const had = picked().length; flipPick(); if (innerWidth <= 760 && picked().length > had) $(picked().length === most() ? '.lineup' : '.roster').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); },
   place: d => { placeAt(G.focus, +d.q); render(); },
-  random: () => { const t = G.teams[G.p]; if (t.length >= TEAM_SIZE) t.length = 0; fillRandom(t); G.focus = t[0].id; render(); },
+  random: () => { if (G.step === 'draft') { const p = G.pools[G.p]; if (p.length >= POOL_SIZE) p.length = 0; for (const id of randomPool().concat(randomPool(), Object.keys(CREATURES))) if (p.length < POOL_SIZE && !p.includes(id)) p.push(id); G.focus = p[0]; return render(); } const t = G.teams[G.p]; if (t.length >= TEAM_SIZE) t.length = 0; fillRandom(t, G.step === 'form' ? G.pools[G.p] : Object.keys(CREATURES)); G.focus = t[0].id; render(); },
   ready: async () => {
-    const t = G.teams[G.p]; if (E.teamError(t)) return;
-    if (G.mode === 'online') { try { await call('team', { team: t, name: G.names[G.p] }); } catch (e) { G.msg = e.message; render(); } return; }
-    if (G.p === 0) store.set('team', t);
-    if (two() && G.p === 0) { G.p = 1; G.focus = 'dragon'; return render(); }
+    const t = G.teams[G.p], pool = G.pools[G.p], draft = G.step === 'draft'; if (setupError()) return;
+    if (draft && (G.p === 0 || G.mode === 'online')) store.set('pool', pool);
+    if (G.mode === 'online') { try { await (draft ? call('pool', { pool, name: G.names[G.p] }) : call('team', { team: t })); } catch (e) { G.msg = e.message; render(); } return; }
+    if (G.step === 'solo') { store.set('team', t); return startBattle(); }
+    if (two() && G.p === 0) { G.next = { p: 1, step: G.step }; G.screen = 'handoff'; return render(); }
+    if (draft) { if (G.mode === 'cpu') G.pools[1] = randomPool(); G.screen = 'reveal'; return render(); }
+    if (G.mode === 'cpu') G.teams[1] = botTeam(G.pools[1], G.pools[0], level);
     startBattle();
   },
+  toform: () => { goForm(two() ? 0 : G.me); render(); },
+  taken: () => { (G.next.step === 'form' ? goForm : goDraft)(G.next.p); render(); },
   create: async () => { try { connect(await call('create')); } catch (e) { G.msg = e.message; render(); } },
-  unlock: async () => { try { await call('team', { team: null }); } catch (e) { G.msg = e.message; render(); } },
+  unlock: async () => { try { await call(...(G.step === 'form' ? ['team', { team: null }] : ['pool', { pool: null }])); } catch (e) { G.msg = e.message; render(); } },
   copy: async () => { try { await navigator.clipboard.writeText(roomLink()); G.copied = true; } catch { openDialog(`<h2>Room link</h2><p class="link">${roomLink()}</p>`); } render(); setTimeout(() => { G.copied = false; if (G.screen !== 'battle') render(); }, 1800); },
 
   sel: d => { G.sel = d.uid; G.msg = ''; render(); },
@@ -717,8 +755,8 @@ const ACT = {
   next: () => { if (G.phase !== 'play') return; if (G.stage === 'act') { playing++; G.stage = 'done'; drawPlay(); if (auto) { const me = playing; setTimeout(() => { if (me === playing) (G.at + 1 < G.events.length ? playFrom(G.at + 1) : next()); }, 700); } } else if (G.at + 1 < G.events.length) playFrom(G.at + 1); else next(); },
   fast: () => { fast = !fast; store.set('fast', fast); if (G.phase === 'play') drawPlay(); },
   end: () => { if (G.phase === 'play') next(); },
-  rematch: async () => { if (G.mode === 'online') { try { await call('rematch'); } catch (e) { G.msg = e.message; } return render(); } startBattle(); },
-  newteam: async () => { if (G.mode === 'online') { try { await call('team', { team: null }); } catch { goHome(); } return; } const m = G.mode, t = G.teams; G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m), teams: m === 'two' ? t : [t[0], []] }; render(); },
+  rematch: async () => { if (G.mode === 'online') { try { await call('rematch'); } catch (e) { G.msg = e.message; } return render(); } if (!versus()) return startBattle(); playing++; if (two()) { G.next = { p: 0, step: 'form' }; G.screen = 'handoff'; } else goForm(0); render(); },
+  newteam: async () => { if (G.mode === 'online') { try { await call('pool', { pool: null }); } catch { goHome(); } return; } const m = G.mode, t = G.teams, old = G.pools; G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m), teams: [t[0], []] }; if (versus()) { G.pools = [old[0], m === 'two' ? old[1] : []]; goDraft(0); } render(); },
   log: () => openDialog(`<h2>Battle log</h2><ol class="log full">${G.log.map(x => (x.turn ? `<li class="turn">${x.text}</li>` : `<li>${x.text}</li>`)).join('')}</ol>`),
 };
 document.addEventListener('click', e => { if (badgeTap(e)) return; const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });

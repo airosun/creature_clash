@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as E from '../public/js/engine.js';
 import { CREATURES, BOSSES, TYPES, RULES as R } from '../public/js/data.js';
 import { PAIRS, TRIOS, comboOf, comboText } from '../public/js/joint.js';
-import { botOrders, randomTeam } from '../public/js/bot.js';
+import { botOrders, randomTeam, randomPool, botTeam } from '../public/js/bot.js';
 
 // lay('dragon@2', 'kraken@2 yeti@0'): side 0 to act. Fills are parked creatures with no HP so they stay out of the way.
 function lay(a, b, seed = 7) {
@@ -103,7 +103,7 @@ test('joint attack effects happen', () => {
   r = hit(lay('cyclops@2 phoenix@0', 'dragon@2'), B, { place: pairUp }); assert.ok([1, 2, 3].every(l => r.state.tiles[1][l].fire), 'Eruption reaches the lanes beside');
   s = lay('medusa@2 yeti@0', 'dragon@2'); u(s, 'b0').charge = 80; r = hit(s, B, { place: pairUp }); assert.equal(u(r, 'b0').charge, 80 - 25 + R.hurtGain);
   s = lay('griffin@1 thunderbird@0', 'dragon@2'); u(s, 'a0').cd.skill = 3; r = hit(s, B, { place: { a1: { lane: 1, lead: 'a0' } } }); assert.equal(u(r, 'a0').cd.skill, 1, 'Jet Stream takes one, the turn takes one');
-  s = lay('minotaur@2 golem@0', 'yeti@2'); s.units.find(x => x.uid === 'b0').lane = 3; s.units.find(x => x.uid === 'a0').lane = 3; u(s, 'b0').fx = {}; r = hit(s, B, { place: { a1: { lane: 3, lead: 'a0' } } }); assert.ok(u(r, 'b0').broken, 'Earthquake takes 2 extra from a 3-stud bar');
+  s = lay('minotaur@2 golem@0', 'yeti@2'); s.units.find(x => x.uid === 'b0').lane = 3; s.units.find(x => x.uid === 'a0').lane = 3; u(s, 'b0').fx = {}; r = hit(s, B, { place: { a1: { lane: 3, lead: 'a0' } } }); assert.equal(u(r, 'b0').brk, R.brk - 2, 'Earthquake takes 1 extra');
 });
 test('trio attacks land with all three and use the best type', () => {
   const r = hit(lay('phoenix@2 hydra@0 thunderbird@4', 'dragon@2'), B, { place: all3 }), e = r.events.find(x => x.joint); assert.equal(e.combo, 'Boiling Tempest'); assert.equal(e.type, 'Water'); assert.equal(e.dmg[0].mult, R.weak); assert.equal(e.joint.length, 3);
@@ -118,7 +118,7 @@ test('joint effects recharge on the creatures, so swapping the leader does not d
 });
 test('covered attackers and veiled targets cause misses, about as often as stated', () => {
   let miss = 0; const n = 3000;
-  for (let i = 0; i < n; i++) { const s = lay('minotaur@2', 'dragon@2', i * 7919 + 3); u(s, 'a0').fx.steam = { left: 2 }; const r = E.resolveTurn(s, { act: B }); if (u(r, 'b0').hp === u(r, 'b0').max) { miss++; assert.match(r.events[0].text, /misses/); assert.equal(u(r, 'b0').brk, 4); } }
+  for (let i = 0; i < n; i++) { const s = lay('minotaur@2', 'dragon@2', i * 7919 + 3); u(s, 'a0').fx.steam = { left: 2 }; const r = E.resolveTurn(s, { act: B }); if (u(r, 'b0').hp === u(r, 'b0').max) { miss++; assert.match(r.events[0].text, /misses/); assert.equal(u(r, 'b0').brk, R.brk); } }
   assert.ok(Math.abs(miss / n - R.steam) < 0.03, `${miss / n}`);
   miss = 0; for (let i = 0; i < n; i++) { const s = lay('minotaur@2', 'dragon@2', i * 7919 + 3); u(s, 'b0').fx.veil = { left: 2 }; if (u(E.resolveTurn(s, { act: B }), 'b0').hp === CREATURES.dragon.hp) miss++; } assert.ok(Math.abs(miss / n - R.veil) < 0.03);
 });
@@ -255,4 +255,10 @@ test('everything that lands on a creature or lane is announced', () => {
       s = r.state;
     }
   }
+});
+
+test('the CPU fields a legal four from its six, and better ones when it is not on easy', () => {
+  let edge = 0; const sum = (t, foes) => t.reduce((n, x) => n + foes.reduce((m, f) => m + E.typeMult([CREATURES[x.id].type], CREATURES[f].type) - E.typeMult([CREATURES[f].type], CREATURES[x.id].type), 0), 0);
+  for (let i = 0; i < 300; i++) { const a = randomPool(), b = randomPool(); assert.equal(E.poolError(a), null); for (const l of ['easy', 'normal', 'hard']) assert.equal(E.teamError(botTeam(a, b, l), a), null); edge += sum(botTeam(a, b, 'hard'), b) - sum(botTeam(a, b, 'easy'), b); }
+  assert.ok(edge > 0);
 });

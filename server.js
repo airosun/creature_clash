@@ -24,13 +24,16 @@ function newRoom() {
 }
 function sit(r) {
   if (r.seats.length >= 2) throw new Refuse('That room already has two players.', 409);
-  const seat = { token: randomBytes(18).toString('base64url'), team: null, name: '', rematch: false, streams: new Set() };
+  const seat = { token: randomBytes(18).toString('base64url'), pool: null, team: null, name: '', rematch: false, streams: new Set() };
   r.seats.push(seat); return { code: r.code, token: seat.token, side: r.seats.length - 1 };
 }
+const bothPicked = r => r.seats.length === 2 && r.seats.every(x => x.pool);
+const clear = r => { r.state = null; r.events = []; r.before = null; r.seq++; r.seats.forEach(x => { x.team = null; x.rematch = false; }); };
 const view = (r, side) => ({
   code: r.code, side, seq: r.seq,
-  players: [0, 1].map(i => ({ here: !!r.seats[i]?.streams.size, joined: !!r.seats[i], name: r.seats[i]?.name || '', ready: !!r.seats[i]?.team, rematch: !!r.seats[i]?.rematch })),
-  myTeam: r.seats[side].team, state: r.state && E.publicState(r.state), before: r.before, events: r.events,
+  players: [0, 1].map(i => ({ here: !!r.seats[i]?.streams.size, joined: !!r.seats[i], name: r.seats[i]?.name || '', ready: !!(bothPicked(r) ? r.seats[i]?.team : r.seats[i]?.pool), rematch: !!r.seats[i]?.rematch })),
+  // Nobody sees the other 6 until both are locked in, and nobody sees the other 4 until the battle starts.
+  pools: bothPicked(r) ? r.seats.map(x => x.pool) : null, myPool: r.seats[side].pool, myTeam: r.seats[side].team, state: r.state && E.publicState(r.state), before: r.before, events: r.events,
 });
 const send = (r, side) => { const msg = `data: ${JSON.stringify(view(r, side))}\n\n`; for (const x of r.seats[side].streams) x.write(msg); };
 const tell = r => r.seats.forEach((_, i) => send(r, i));
@@ -47,12 +50,23 @@ const api = {
   create: () => sit(newRoom()),
   check: ({ code, token }) => { seatOf(code, token); return { ok: true }; },
   join: ({ code }) => { const r = rooms.get(String(code || '').toUpperCase()); if (!r) throw new Refuse('No room has that code. Check the letters.', 404); const x = sit(r); tell(r); return x; },
-  team: ({ code, token, team, name }) => {
-    const [r, side] = seatOf(code, token); if (r.state && r.state.phase !== 'over') throw new Refuse('The battle has already started.', 409);
-    if (team !== null) { const err = E.teamError(team); if (err) throw new Refuse(err); team = team.map(x => ({ id: x.id, lane: x.lane ?? null })); }
-    r.seats[side].team = team; if (team && name !== undefined) r.seats[side].name = cleanName(name);
-    if (r.state?.phase === 'over') { r.state = null; r.events = []; r.before = null; r.seq++; r.seats[1 - side] && (r.seats[1 - side].team = null); }
-    if (r.seats.length === 2 && r.seats.every(x => x.team)) begin(r);
+  // Step 1: lock in 6. After a battle, this starts a fresh pick for both sides.
+  pool: ({ code, token, pool, name }) => {
+    const [r, side] = seatOf(code, token), me = r.seats[side], over = r.state?.phase === 'over';
+    if (r.state && !over) throw new Refuse('The battle has already started.', 409);
+    if (bothPicked(r) && !over) throw new Refuse('Both sides have already seen each other\'s 6.', 409);
+    if (pool !== null) { const err = E.poolError(pool); if (err) throw new Refuse(err); }
+    if (over) { clear(r); r.seats.forEach(x => { x.pool = null; }); }
+    me.pool = pool && [...pool]; if (pool && name !== undefined) me.name = cleanName(name);
+    tell(r); return { ok: true };
+  },
+  // Step 2: field 4 of them, once both sixes are revealed.
+  team: ({ code, token, team }) => {
+    const [r, side] = seatOf(code, token); if (r.state) throw new Refuse('The battle has already started.', 409);
+    if (!bothPicked(r)) throw new Refuse('Both sides pick 6 first.', 409);
+    if (team !== null) { const err = E.teamError(team, r.seats[side].pool); if (err) throw new Refuse(err); team = team.map(x => ({ id: x.id, lane: x.lane ?? null })); }
+    r.seats[side].team = team;
+    if (r.seats.every(x => x.team)) begin(r);
     tell(r); return { ok: true };
   },
   orders: ({ code, token, orders, seq }) => {
@@ -66,7 +80,7 @@ const api = {
   },
   rematch: ({ code, token }) => {
     const [r, side] = seatOf(code, token); if (r.state?.phase !== 'over') throw new Refuse('The battle is not over yet.', 409);
-    r.seats[side].rematch = true; if (r.seats.length === 2 && r.seats.every(x => x.rematch)) begin(r);
+    r.seats[side].rematch = true; if (r.seats.length === 2 && r.seats.every(x => x.rematch)) clear(r);   // same sixes, new four
     tell(r); return { ok: true };
   },
 };

@@ -1,7 +1,16 @@
 // The CPU. It only looks at what a player could see: positions, HP, cooldowns and charge.
 import * as E from './engine.js';
-import { CREATURES, DIFFICULTY, RULES as R, LANES, TEAM_SIZE } from './data.js';
+import { CREATURES, DIFFICULTY, RULES as R, LANES, TEAM_SIZE, POOL_SIZE } from './data.js';
 
+const shuffled = (a, rand) => a.map(x => [rand(), x]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+export const randomPool = (rand = Math.random) => shuffled(Object.keys(CREATURES), rand).slice(0, POOL_SIZE);
+// Picks 4 of its 6 after seeing the other side's 6: the ones whose types do best against them. Easy picks blind.
+export function botTeam(pool, foes, level = 'normal', rand = Math.random) {
+  const noise = { easy: 100, normal: 2, hard: 0.4 }[level] ?? 2;
+  const edge = id => foes.reduce((n, f) => n + E.typeMult([CREATURES[id].type], CREATURES[f].type) - E.typeMult([CREATURES[f].type], CREATURES[id].type), 0);
+  const best = pool.map(id => [edge(id) + rand() * noise, id]).sort((a, b) => b[0] - a[0]).slice(0, TEAM_SIZE), lanes = shuffled([0, 1, 2, 3, 4], rand);
+  return best.map(([, id], i) => ({ id, lane: i < 3 ? lanes[i] : null }));
+}
 export function randomTeam(rand = Math.random, not = []) {
   const pool = Object.keys(CREATURES).filter(id => !not.includes(id)), t = [];
   while (t.length < TEAM_SIZE) t.push({ id: pool.splice(Math.floor(rand() * pool.length), 1)[0], lane: null });

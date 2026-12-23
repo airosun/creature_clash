@@ -1,6 +1,6 @@
 // The rules of the lane game. No drawing, no timers: takes a battle and orders, returns a new battle and what happened.
 // Runs in the browser and on the server. In event text, @uid stands for a creature and #side for a player.
-import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, DIFFICULTY } from './data.js';
+import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, POOL_SIZE, DIFFICULTY } from './data.js';
 import { comboOf } from './joint.js';
 
 export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam', 'stuck', 'omen'];
@@ -52,9 +52,15 @@ const pickN = (s, list, n) => { const a = [...list]; for (let i = a.length - 1; 
 
 /* ---------- setting up ---------- */
 // A team is 4 entries: { id, lane } for the 3 who start, and { id, lane: null } for the reserve.
-export function teamError(t) {
+export function poolError(p) {
+  if (!Array.isArray(p) || p.length !== POOL_SIZE) return `Pick ${POOL_SIZE} creatures.`;
+  return p.some(id => typeof id !== 'string' || !Object.hasOwn(CREATURES, id)) || new Set(p).size !== POOL_SIZE ? `Pick ${POOL_SIZE} different creatures.` : null;
+}
+// pool: the 6 this team must come from, when there is one.
+export function teamError(t, pool = null) {
   if (!Array.isArray(t) || t.length !== TEAM_SIZE) return `Pick ${TEAM_SIZE} creatures.`;
   if (t.some(x => !x || !Object.hasOwn(CREATURES, x.id)) || new Set(t.map(x => x.id)).size !== TEAM_SIZE) return 'Pick 4 different creatures.';
+  if (pool && t.some(x => !pool.includes(x.id))) return 'Pick from your own 6.';
   const on = t.filter(x => x.lane != null).map(x => x.lane);
   if (on.length !== FIELD || new Set(on).size !== FIELD || !on.every(l => Number.isInteger(l) && inField(l))) return 'Put 3 creatures on 3 different lanes.';
   return null;
