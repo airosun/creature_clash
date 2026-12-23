@@ -60,6 +60,20 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(720px, 94vw); max-
 @media (max-height: 450px) { .toss { --d: 34dvh; gap: .4rem; } }
 .name { display: block; margin-bottom: 1rem; } input[type=text][data-name] { font: inherit; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 4px; min-height: 44px; padding: .4rem .6rem; width: 100%; }
 
+/* the room before an online match */
+.pass.online .name { width: min(20rem, 100%); text-align: left; margin: 0; }
+.lounge { display: grid; gap: 1.1rem; max-width: 980px; margin: 0 auto; } .lounge-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem 1.5rem; } .lounge-head h2 { font-size: 2rem; } .code { letter-spacing: .1em; user-select: all; } .lounge p { margin: 0; } .roomnote { background: #fff5d6; border-left: 5px solid var(--gold); padding: .6rem .9rem; font-weight: 700; }
+.seats { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1rem; align-items: stretch; } .versus { align-self: center; min-width: 5.5rem; text-align: center; font: 700 1.5rem/1 Grenze, serif; color: var(--soft); } .versus button { font: 700 .9rem/1.2 Atkinson, sans-serif; }
+.seat { padding: 9px; display: grid; } .seat.s0 { background: var(--blue-cubes); } .seat.s1 { background: var(--red-cubes); } .chair { background: var(--floor); min-height: 11.5rem; padding: .9rem 1rem; display: grid; align-content: center; justify-items: center; gap: .45rem; text-align: center; } .chair h3 { margin: 0; font-size: 1.15rem; } .chair .person { font: 700 2rem/1.05 Grenze, serif; overflow-wrap: anywhere; width: 100%; } .chair .open { color: var(--soft); } .chair .btns { justify-content: center; min-height: 44px; }
+.tag { display: inline-block; font: 700 .8rem/1.3 Atkinson, sans-serif; background: var(--ink); color: #fff; padding: .05rem .5rem; border-radius: 3px; margin: 0 .15rem; } .tag.away { background: #8a5a14; } .tags { min-height: 1.3rem; }
+.startrow { display: grid; justify-items: center; gap: .45rem; text-align: center; } .startrow .main { min-width: 15rem; font-size: 1.1rem; }
+.lounge-foot { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.2rem; align-items: start; } .lounge-foot section { background: var(--slab); border: 1.5px solid var(--line); border-radius: 4px; padding: 1rem; } .lounge-foot h3 { margin: 0 0 .6rem; } .stands ol { list-style: none; margin: 0 0 .7rem; padding: 0; display: grid; gap: 5px; }
+.stands li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; background: var(--floor); border-left: 6px solid #8d9aa1; padding: .45rem .7rem; } .stands .place { font: 700 1.3rem/1 Grenze, serif; color: var(--soft); min-width: 1.2em; } .stands .person { flex: 1 1 7rem; font-weight: 700; overflow-wrap: anywhere; } .stands .btns { gap: .3rem; flex-wrap: nowrap; } .stands .btns button { padding: .3rem .55rem; font-size: .88rem; min-width: 40px; } .stands svg { width: 18px; height: 18px; display: block; margin: auto; }
+.slots.plan { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 6px; } .prep .plan { margin-bottom: .1rem; } .prep .hint { margin-top: .6rem; }
+.dexroom { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; background: #fff5d6; border-left: 5px solid var(--gold); padding: .6rem .9rem; margin-bottom: 1rem; } .dexroom p { margin: 0; flex: 1 1 16rem; }
+.dexplan { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin: 0 0 1.2rem; } .dexplan h3 { margin: 0; } .dexplan .slots { flex: 0 1 390px; min-width: 230px; }
+.reveal .t0 { color: var(--blue); } .reveal .t1 { color: var(--red); }
+
 /* choosing a team */
 .setup { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(270px, .8fr); gap: 1.8rem; align-items: start; }
 .setup > .lineup { position: sticky; top: 1rem; background: var(--slab); border: 1.5px solid var(--line); border-radius: 4px; padding: 1rem; } .lineup h3 { margin-top: 1rem; } .lineup h3:first-child { margin-top: 0; }
@@ -230,4 +244,5 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(720px, 94vw); max-
 @container (max-width: 62px) { .plate .nm > .icon { display: none; } }
 @media (max-height: 620px) and (max-width: 1000px) and (orientation: landscape) { .actions .alt .icon { display: none; } .actions .alt { text-align: center; font-size: .69rem; padding-inline: .1rem; } }
 
+@media (max-width: 760px) { .seats { gap: .5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .versus { grid-column: 1 / -1; grid-row: 2; } .versus span { display: none; } .seat { padding: 6px; } .chair { min-height: 10.5rem; padding: .7rem .4rem; } .chair .person { font-size: 1.5rem; } .chair .btns button { font-size: .88rem; padding: .4rem .5rem; } .lounge-foot { grid-template-columns: minmax(0, 1fr); } .lounge-head h2 { font-size: 1.7rem; } .stands .btns { flex: 1 1 100%; } .dexplan .slots { flex: 1 1 100%; order: 3; } }
 @media (max-width: 350px) { .top { padding-inline: .5rem; } .top h1 { font-size: 1.15rem; } .top button.quiet { font-size: .88rem; padding: .4rem .3rem; } }

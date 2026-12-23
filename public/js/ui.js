@@ -40,18 +40,21 @@ root.setProperty('--red-cubes', mosaic([338, 56, 31], 12));
 
 /* ---------- words ---------- */
 const two = () => G.mode === 'two';
+// Spectators, like two people on one device, see both sides by name instead of "you" and "the enemy".
+const watching = () => G.mode === 'online' && !!net?.view && net.view.side == null;
+const neutral = () => two() || watching();
 const named = p => (G.mode === 'online' ? net?.view?.players[p].name : G.names[p]) || '';
 const nameKey = () => (two() && G.p === 1 ? 'name2' : 'name');
 const playerName = p => named(p) || (G.mode === 'cpu' && p === 1 ? 'CPU' : `Player ${p + 1}`);
-const sideName = p => (two() ? playerName(p) : p === G.me ? 'You' : named(p) || (G.mode === 'online' ? 'Opponent' : 'Enemy'));
-const label = u => (E.dataOf(u).boss ? E.nameOf(u) : `${two() ? `${sideName(u.owner)}'s` : u.owner === G.me ? 'your' : 'enemy'} ${E.nameOf(u)}`);
+const sideName = p => (neutral() ? playerName(p) : p === G.me ? 'You' : named(p) || (G.mode === 'online' ? 'Opponent' : 'Enemy'));
+const label = u => (E.dataOf(u).boss ? E.nameOf(u) : `${neutral() ? `${sideName(u.owner)}'s` : u.owner === G.me ? 'your' : 'enemy'} ${E.nameOf(u)}`);
 const shortOf = u => E.dataOf(u).short || E.nameOf(u), isAre = u => (u.id === 'ravens' ? 'are' : 'is');
 const cap = x => x.replace(/^(<[^>]+>)?([a-z])/, (m, t = '', c) => t + c.toUpperCase());
 // Event text names creatures as @uid and sides as #0 or #1. This turns them into words for whoever is watching.
 // Huginn and Muninn are two birds, so their verbs need the plural.
 const PAIR = '\u0001', PAIR_VERB = Object.fromEntries('uses use,takes take,is are,heals heal,loses lose,drops drop,steals steal,recovers recover,comes come,swaps swap,rises rise,has have,sees see'.split(',').map(x => x.split(' ')));
 function say(text, units) {
-  const out = text.replace(/#([01])/g, (m, p) => (two() ? sideName(+p) : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
+  const out = text.replace(/#([01])/g, (m, p) => (neutral() ? sideName(+p) : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
     const u = units.find(x => x.uid === id); if (!u) return m;
     const w = label(u); return `${u.id === 'ravens' ? PAIR : ''}<b class="t${u.owner}">${i === 0 || /[.:!] $/.test(text.slice(0, i)) ? w[0].toUpperCase() + w.slice(1) : w}</b>`;
   });
@@ -141,12 +144,16 @@ function dexCards() {
 const pick1 = (k, name, opts, v) => `<label class="pick"><span>${name}</span><select data-dex="${k}" data-k="dex-${k}">${opts.map(([id, n]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
 function dexScreen() {
   const f = CREATURES[G.focus] || BOSSES[G.focus], boss = dex.part === 'bosses', on = ['q', ...Object.keys(FILTERS)].some(k => dex[k]);
-  return `<div class="dex"><div class="dexhead"><h2>Creature Dex</h2>${seg('part', [['creatures', `Creatures (${Object.keys(CREATURES).length})`], ['bosses', `Bosses (${Object.keys(BOSSES).length})`], ['joint', 'Joint attacks']], dex.part)}</div>
+  const plan = savedPool(), inPlan = plan.includes(f.id), v = net?.view;
+  const banner = v ? `<div class="dexroom"><p>${v.stage === 'lobby' ? `Room <b>${v.code}</b>. ${v.seats.every(Boolean) ? `${playerName(0)} against ${playerName(1)}, waiting to start.` : 'Waiting for a second player.'}${v.side != null ? ' You go straight to picking when the match starts.' : ''}` : `${playerName(0)} and ${playerName(1)} ${v.state ? 'are battling now.' : 'are picking their teams.'}`}</p><button type="button" class="main" data-act="backroom" data-k="backroom">${v.stage === 'lobby' ? 'Back to the lobby' : 'Watch'}</button></div>` : '';
+  const mine = boss ? '' : `<div class="dexplan"><h3>Your 6</h3><div class="slots plan s0">${Array.from({ length: POOL_SIZE }, (_, i) => (plan[i] ? `<button type="button" class="sq ${plan[i] === f.id ? 'sel' : ''}" data-act="focus" data-id="${plan[i]}" data-k="pl-${i}" aria-label="${CREATURES[plan[i]].name}">${icon(plan[i], 'fig')}</button>` : '<span class="sq" aria-hidden="true"></span>')).join('')}</div><button type="button" data-act="planclear" data-k="planclear" ${plan.length ? '' : 'disabled'}>Clear all</button></div>`;
+  const add = boss || f.boss ? '' : `<button type="button" class="${inPlan ? '' : 'main'}" data-act="plan" data-k="plan" ${!inPlan && plan.length >= POOL_SIZE ? 'disabled' : ''}>${inPlan ? 'Remove from your 6' : plan.length >= POOL_SIZE ? 'Your 6 are full' : 'Add to your 6'}</button>`;
+  return `<div class="dex">${banner}<div class="dexhead"><h2>Creature Dex</h2>${seg('part', [['creatures', `Creatures (${Object.keys(CREATURES).length})`], ['bosses', `Bosses (${Object.keys(BOSSES).length})`], ['joint', 'Joint attacks']], dex.part)}</div>
   ${dex.part === 'joint' ? `<div class="jointpage">${jointBook(G.jtype || 'Fire')}</div></div>` : `
   <div class="tools"><label class="pick find"><span>Search</span><input type="search" data-dex="q" data-k="dex-q" value="${dex.q.replace(/[&<>"]/g, '')}" placeholder="Name, move or origin"></label>${Object.entries(FILTERS).filter(([k]) => !boss || k !== 'arrows').map(([k, x]) => pick1(k, x[0], x[1], dex[k])).join('')}
     ${pick1('sort', 'Sort by', Object.entries(SORTS).filter(([k]) => boss || k !== 'brk').map(([k, x]) => [k, x[0]]), dex.sort)}<button type="button" data-act="dexdir" data-k="dexdir">${['name', 'type', 'from'].includes(dex.sort) ? (dex.down ? 'Z to A' : 'A to Z') : dex.down ? 'High to low' : 'Low to high'}</button><button type="button" data-act="dexclear" data-k="dexclear" ${on ? '' : 'disabled'}>Clear filters</button></div>
-  <div class="dexmain"><section class="roster" aria-label="${boss ? 'Bosses' : 'Creatures'}"><div class="cards" id="dexcards">${dexCards()}</div></section>
-  <section class="detail">${head(f)}<p class="origin"><b>From ${f.from}.</b> ${f.lore}</p>${sheet(f)}</section></div></div>`}`;
+  ${mine}<div class="dexmain"><section class="roster" aria-label="${boss ? 'Bosses' : 'Creatures'}"><div class="cards" id="dexcards">${dexCards()}</div></section>
+  <section class="detail">${head(f, add)}<p class="origin"><b>From ${f.from}.</b> ${f.lore}</p>${sheet(f)}</section></div></div>`}`;
 }
 const head = (f, extra = '') => `<div class="detail-head"><span class="portrait">${icon(f.id)}</span><div><span class="no">${num(f)}</span><h2>${f.name}</h2>${f.about ? `<p>${f.about}</p>` : typeTag(f.type)}</div>${extra}</div>`;
 // Choosing a team. solo: 4 straight away, for waves and bosses. Otherwise draft: 6 in secret, then form: 4 of those, knowing the other 6.
@@ -154,7 +161,7 @@ const versus = () => !['waves', 'rush'].includes(G.mode);
 const picked = () => (G.step === 'draft' ? G.pools[G.p] : G.teams[G.p].map(x => x.id));
 const most = () => (G.step === 'draft' ? POOL_SIZE : TEAM_SIZE);
 const setupError = () => (G.step === 'draft' ? E.poolError(G.pools[G.p]) : E.teamError(G.teams[G.p], G.step === 'form' ? G.pools[G.p] : null));
-const foeName = p => (two() || named(p) ? playerName(p) : G.mode === 'online' ? 'Your opponent' : 'The CPU');
+const foeName = p => (neutral() || named(p) ? playerName(p) : G.mode === 'online' ? 'Your opponent' : 'The CPU');
 function setupScreen() {
   const draft = G.step === 'draft', form = G.step === 'form', t = G.teams[G.p], ids = picked(), f = CREATURES[G.focus], mine = ids.includes(G.focus), full = ids.length >= most(), err = setupError(), online = G.mode === 'online';
   const what = draft ? 'choose 6 creatures' : form ? 'choose 4 for battle' : 'choose your team', title = two() ? `${sideName(G.p)}, ${what}` : cap(what), own = !form || G.pools[G.p].includes(G.focus);
@@ -167,7 +174,7 @@ function setupScreen() {
     <div class="cards ${form ? 'six' : ''}">${pool.map(c => card(c, G.focus === c.id, tag(c))).join('')}</div>
     ${form ? `<div class="foes side-${1 - G.p}"><h3>${foeName(1 - G.p)}'s 6</h3><p class="hint">Any 4 of these will face you. Tap one to read about it.</p><div class="cards six">${G.pools[1 - G.p].map(id => card(CREATURES[id], G.focus === id && !own).replace('data-k="c-', 'data-k="o-')).join('')}</div></div>` : ''}</section>
   <section class="detail">${head(f, button)}${sheet(f)}</section>
-  <section class="lineup">${versus() && !form ? `<label class="pick name"><span>${two() ? `Player ${G.p + 1}'s name` : 'Your name'} (optional)</span><input type="text" data-name data-k="name" maxlength="14" autocomplete="off" spellcheck="false" value="${G.names[G.p]}" placeholder="Player ${G.p + 1}"></label>` : ''}
+  <section class="lineup">${versus() && !form && !online ? `<label class="pick name"><span>${two() ? `Player ${G.p + 1}'s name` : 'Your name'} (optional)</span><input type="text" data-name data-k="name" maxlength="14" autocomplete="off" spellcheck="false" value="${G.names[G.p]}" placeholder="Player ${G.p + 1}"></label>` : ''}
     ${draft ? `<h3>Your 6</h3><div class="slots s${G.p}">${Array.from({ length: POOL_SIZE }, (_, i) => (ids[i] ? `<button type="button" class="sq ${ids[i] === G.focus ? 'sel' : ''}" data-act="focus" data-id="${ids[i]}" data-k="s-${i}" aria-label="${CREATURES[ids[i]].name}">${icon(ids[i], 'fig')}</button>` : '<span class="sq" aria-hidden="true"></span>')).join('')}</div>` : `<h3>Your lineup</h3>
     <div class="minirow s${G.p}">${LANES.map(l => { const c = t.find(x => x.lane === l); return `<button type="button" class="sq ${c && c.id === G.focus ? 'sel' : ''}" data-act="place" data-q="${l}" ${c ? `data-id="${c.id}"` : ''} data-k="p-${l}" aria-label="Lane ${l + 1}${c ? ', ' + CREATURES[c.id].name : ', open'}"><span class="ln">${l + 1}</span>${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
     <p class="res">Reserve: ${t.filter(x => x.lane == null).map(x => `<button type="button" data-act="focus" data-id="${x.id}" data-res="1" data-k="r-${x.id}" class="${x.id === G.focus ? 'on' : ''}">${icon(x.id)} ${CREATURES[x.id].name}</button>`).join('') || 'nobody yet'}</p>
@@ -178,24 +185,50 @@ function setupScreen() {
     ${err ? `<p class="hint">${draft ? `${ids.length} of ${POOL_SIZE} picked.` : err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">${draft ? 'Fill with random creatures' : 'Fill with a random team'}</button><button type="button" class="wide" data-act="clearall" data-k="clearall" ${ids.length ? '' : 'disabled'}>Clear all</button></section></div>`;
 }
 // Both sixes, side by side, the moment they are locked in.
-const revealScreen = () => { const me = two() ? 0 : G.me, order = [me, 1 - me], who = p => (!two() && p === G.me ? 'Your 6' : `${foeName(p)}'s 6`);
-  return `<div class="reveal"><h2>Both sides are locked in</h2><div class="sides">${order.map((p, k) => `<section class="side-${p}"><h3 class="t${p}">${who(p)}</h3><div class="slots s${p}">${G.pools[p].map((id, i) => `<span class="sq" style="--i:${k * 6 + i}">${icon(id, 'fig')}<b>${CREATURES[id].name}</b><small class="el-${CREATURES[id].type}">${icon(CREATURES[id].type)} ${CREATURES[id].type}</small></span>`).join('')}</div></section>`).join('')}</div>
-  <p>${two() ? `Each of you now chooses 4 in secret. ${playerName(0)} goes first, so ${playerName(1)}, look away.` : 'Now choose the 4 you will fight with, and where they start.'}</p><button type="button" class="main" data-act="toform" data-k="toform">${two() ? `${playerName(0)} is ready to choose` : 'Choose your 4'}</button></div>`; };
+const sixes = () => { const me = neutral() ? 0 : G.me, order = [me, 1 - me], who = p => (!neutral() && p === G.me ? 'Your 6' : `${foeName(p)}'s 6`);
+  return `<div class="sides">${order.map((p, k) => `<section class="side-${p}"><h3 class="t${p}">${who(p)}</h3><div class="slots s${p}">${G.pools[p].map((id, i) => `<span class="sq" style="--i:${k * 6 + i}">${icon(id, 'fig')}<b>${CREATURES[id].name}</b><small class="el-${CREATURES[id].type}">${icon(CREATURES[id].type)} ${CREATURES[id].type}</small></span>`).join('')}</div></section>`).join('')}</div>`; };
+const revealScreen = () => `<div class="reveal"><h2>Both sides are locked in</h2>${sixes()}
+  <p>${two() ? `Each of you now chooses 4 in secret. ${playerName(0)} goes first, so ${playerName(1)}, look away.` : 'Now choose the 4 you will fight with, and where they start.'}</p><button type="button" class="main" data-act="toform" data-k="toform">${two() ? `${playerName(0)} is ready to choose` : 'Choose your 4'}</button></div>`;
 // Two players on one device: covers the screen while it changes hands.
 const handoffScreen = () => `<div class="pass"><h2>Pass to ${playerName(G.next.p)}</h2><p>${G.next.p ? `${playerName(0)} is locked in. ` : ''}${playerName(G.next.p)} chooses next, in secret.</p><button type="button" class="main" data-act="taken" data-k="taken">I'm ${playerName(G.next.p)}</button></div>`;
 function goForm(p) {
   G.step = 'form'; G.p = p; G.screen = 'setup'; G.msg = ''; G.teams[p] = G.teams[p].filter(x => G.pools[p].includes(x.id)); G.focus = G.pools[p][0];
 }
 function goDraft(p) { G.step = 'draft'; G.p = p; G.screen = 'setup'; G.msg = ''; G.focus = G.pools[p][0] || 'dragon'; }
-const savedPool = () => { const p = store.get('pool', null); return p && !E.poolError(p) ? p : []; };
+// The 6 you are planning, which may not be finished yet. The Dex edits it and team building starts from it.
+const savedPool = () => { const p = store.get('pool', null); return Array.isArray(p) ? [...new Set(p)].filter(id => Object.hasOwn(CREATURES, id)).slice(0, POOL_SIZE) : []; };
 
 /* ---------- online screens ---------- */
 const roomLink = () => `${location.origin}${location.pathname}#${net.code}`;
-const roomNote = () => { const o = net?.view?.players[1 - G.me]; return `<p class="room">Room <b>${net.code}</b> ${o?.joined ? (o.ready ? 'Your opponent is locked in.' : 'Your opponent is choosing.') : 'Send this code to a friend.'} <button type="button" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button></p>`; };
-const lobbyScreen = () => `<div class="pass"><h2>Play online</h2><button type="button" class="main" data-act="create" data-k="create">Create a room</button><p>or join a friend's room</p>
+const copyButton = (main = false) => `<button type="button" class="${main ? 'main' : ''}" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button>`;
+const roomNote = () => `<p class="room">Room <b>${net.code}</b> ${foeName(1 - G.me)} is ${net.view.players[1 - G.me].ready ? 'locked in' : 'choosing'}.</p>`;
+const nameBox = () => `<label class="pick name"><span>Your name</span><input type="text" data-name data-k="name" maxlength="14" autocomplete="off" spellcheck="false" value="${cleanName(store.get('name', ''))}" placeholder="Shown to everyone in the room"></label>`;
+const lobbyScreen = () => `<div class="pass online"><h2>Play online</h2>${nameBox()}<button type="button" class="main" data-act="create" data-k="create">Create a room</button><p>or join a friend's room</p>
   <form data-form="join"><label for="code">Room code</label><input id="code" name="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${G.code || ''}"><button type="submit">Join</button></form>${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>`;
-const waitScreen = () => { const o = net.view?.players[1 - G.me]; return `<div class="pass"><h2>${o?.joined ? `${foeName(1 - G.me)} is choosing ${G.step === 'form' ? '4 for battle' : '6 creatures'}` : 'Waiting for a friend to join'}</h2><p class="bigcode">${net.code}</p><p>${o?.joined ? (G.step === 'form' ? 'The battle starts as soon as they lock in.' : 'You will see each other\'s 6 as soon as they lock in.') : 'They choose Play online and type this code, or open your link.'}</p>
-  <div class="btns"><button type="button" class="main" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button><button type="button" data-act="unlock" data-k="unlock">Change my picks</button></div></div>`; };
+// The room before a match: two player seats, and the stands in the order people will play next.
+function roomScreen() {
+  const v = net.view; if (!v) return '<div class="pass"><h2>Opening the room</h2></div>';
+  const host = v.host === v.id, who = id => v.people.find(x => x.id === id), full = v.seats.every(Boolean), ready = v.players.every(p => p.here), plan = savedPool();
+  const tags = x => [x.id === v.id && 'You', x.id === v.host && 'Host', !x.here && 'Away'].filter(Boolean).map(k => `<span class="tag ${k === 'Away' ? 'away' : ''}">${k}</span>`).join('');
+  const go = (id, to, text, label = text, off = false) => `<button type="button" data-act="arrange" data-who="${id}" data-to="${to}" data-k="mv-${id}-${to}" aria-label="${label}" ${off ? 'disabled' : ''}>${text}</button>`;
+  const seat = p => {
+    const x = who(v.seats[p]), other = 1 - p;
+    return `<section class="seat s${p}"><div class="chair"><h3 class="t${p}">Player ${p + 1}</h3>${x ? `<p class="person">${x.name}</p><p class="tags">${tags(x)}</p><div class="btns">${x.id === v.id ? go(x.id, 'stands', 'Move to the stands') : host ? go(x.id, 'stands', 'To the stands', `Move ${x.name} to the stands`) : ''}${x.id === v.id && !v.seats[other] ? go(x.id, other, `Be player ${other + 1}`) : ''}</div>`
+      : `<p class="person open">Open seat</p><div class="btns">${v.side == null ? go(v.id, p, 'Sit here', `Sit as player ${p + 1}`) : ''}</div>`}</div></section>`;
+  };
+  const arrow = up => `<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="${up ? 'M4 13L10 6 16 13' : 'M4 7L10 14 16 7'}"/></svg>`;
+  const bench = v.stands.map((id, i) => { const x = who(id); return `<li><span class="place">${i + 1}</span><span class="person">${x.name} ${tags(x)}</span>${host ? `<span class="btns">${go(id, 'up', arrow(true), `Move ${x.name} up`, !i)}${go(id, 'down', arrow(false), `Move ${x.name} down`, i === v.stands.length - 1)}${[0, 1].map(p => go(id, p, `Player ${p + 1}`, `Make ${x.name} player ${p + 1}`)).join('')}</span>` : ''}</li>`; }).join('');
+  return `<div class="lounge"><div class="lounge-head"><div><h2>Room <span class="code">${v.code}</span></h2><p>Friends choose Play online and type this code, or open your link.</p></div>${copyButton()}</div>
+  ${v.note ? `<p class="roomnote">${v.note}</p>` : ''}
+  <div class="seats">${seat(0)}<div class="versus">${host && full ? '<button type="button" data-act="swapsides" data-k="swapsides">Swap sides</button>' : '<span>vs</span>'}</div>${seat(1)}</div>
+  <div class="startrow">${host ? `<button type="button" class="main" data-act="start" data-k="start" ${full && ready ? '' : 'disabled'}>Start the match</button><p>${!full ? 'Fill both player seats to start.' : !ready ? 'A player is away. Wait for them, or seat someone else.' : 'Both players then pick their 6 in secret.'}</p>` : `<p>${full ? `Waiting for <b>${who(v.host).name}</b> to start the match.` : 'The match can start once both player seats are taken.'}</p>`}${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>
+  <div class="lounge-foot"><section class="stands"><h3>Spectator stands</h3>${v.stands.length ? `<ol>${bench}</ol><p class="hint">Listed in the order they play next. ${host ? 'As host, you can change the order and choose who plays.' : `<b>${who(v.host).name}</b> is the host and arranges who plays.`}</p>` : `<p class="hint">Empty for now. Anyone who joins after both seats are taken watches from here.${host ? ' As host, you can arrange who plays.' : ''}</p>`}</section>
+  <section class="prep"><h3>Get ready</h3>${nameBox()}<div class="slots plan s${v.side ?? 0}">${Array.from({ length: POOL_SIZE }, (_, i) => `<span class="sq">${plan[i] ? icon(plan[i], 'fig') : ''}</span>`).join('')}</div><button type="button" class="wide" data-act="opendex" data-k="opendex">Open the Dex and plan your 6</button><p class="hint">${plan.length ? `${plan.length} of ${POOL_SIZE} planned. ` : ''}Only you can see your plan. It is filled in for you when a match starts.</p></section></div></div>`;
+}
+const waitScreen = () => `<div class="pass"><h2>${foeName(1 - G.me)} is choosing ${G.step === 'form' ? '4 for battle' : '6 creatures'}</h2><p>${G.step === 'form' ? 'The battle starts as soon as they lock in.' : 'You will see each other\'s 6 as soon as they lock in.'}</p>${net.view?.players[1 - G.me].here ? '' : `<p class="err">${foeName(1 - G.me)} has lost connection.</p>`}
+  <div class="btns"><button type="button" class="main" data-act="unlock" data-k="unlock">Change my picks</button><button type="button" data-act="tolobby" data-k="tolobby">Back to the lobby</button></div></div>`;
+// What the stands see while the players pick.
+const watchScreen = () => { const v = net.view; return `<div class="reveal"><h2>${playerName(0)} against ${playerName(1)}</h2>${v.pools ? sixes() : ''}<p>${[0, 1].map(p => `<b class="t${p}">${playerName(p)}</b> ${v.players[p].ready ? 'is locked in' : v.pools ? 'is choosing 4 for battle' : 'is choosing 6 creatures'}.`).join(' ')}</p><p class="hint">${v.pools ? 'You will see who they chose when the battle begins.' : 'You will see both sixes once they are locked in.'}</p><div class="btns"><button type="button" data-act="opendex" data-k="opendex">Open the Dex</button>${v.host === v.id ? '<button type="button" data-act="tolobby" data-k="tolobby">Call off the match</button>' : ''}</div></div>`; };
 
 /* ---------- board ---------- */
 const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
@@ -218,7 +251,7 @@ function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, se
     const us = E.inLane(s, p, l), u = us[0], d = u && E.dataOf(u), t = s.tiles[p][l], m = marks[`${p}-${l}`] || {}, boss = d?.boss;
     const ground = Object.keys(t).filter(k => k !== 'left'), told = newsIn(s, news, p, l), hidden = dmg.filter(x => us.some(y => y.uid === x.uid));
     const threat = p !== top && s.intent && s.intent.kind === 'cols' && s.intent.lanes.includes(l);
-    const say1 = [`${two() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}${Object.keys(x.fx).map(k => `, ${E.FX_TEXT[k][0]}`).join('')}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
+    const say1 = [`${neutral() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}${Object.keys(x.fx).map(k => `, ${E.FX_TEXT[k][0]}`).join('')}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
     const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${shortOf(x)}</span>${us.length > 1 ? `<span class="pfx" data-fxof="${x.uid}">${fxIcons(x, 3, 2)}</span>` : ''}</span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
     return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${us.length > 2 ? 'stack3' : ''} ${u ? `z-${d.weak}` : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''}"
       ${boss ? 'style="grid-column:span 3"' : ''} data-act="${act}" data-p="${p}" data-q="${boss ? 2 : l}" data-k="t-${p}-${l}" aria-label="${say1}">
@@ -404,14 +437,18 @@ async function playFrom(i) {
   }
   if (ok()) next();
 }
-function waitPanel() { const o = net?.view?.players[1 - G.me]; return `<h2>Round ${G.state.round}. ${sideName(1 - G.me)}'s turn</h2><p class="do">${o?.here ? 'Your opponent is planning.' : 'Your opponent has lost connection. The battle continues when they come back.'}</p>${middle(null)}`; }
+function waitPanel() {
+  const v = net?.view, off = [0, 1].find(p => p !== (watching() ? null : G.me) && !v?.players[p].here), a = G.state.active, can = off != null && (!watching() || v.host === v.id);
+  return `<h2>Round ${G.state.round}. ${sideName(a)}'s turn</h2><p class="do">${off != null ? `${foeName(off)} has lost connection. The battle continues when they come back.` : `${foeName(a)} is planning.`}</p>${can ? '<button type="button" data-act="tolobby" data-k="tolobby">End the match</button>' : ''}${middle(null)}`;
+}
 function overPanel() {
   const s = G.state, w = s.winner, all = s.units.filter(u => u.owner === G.me || !s.waves), top = Math.max(...all.map(u => u.st.dealt));
-  const title = w === 'draw' ? 'It ends in a draw' : two() ? `${sideName(w)} wins` : w === G.me ? (s.waves ? 'You cleared every wave' : 'You win') : s.waves ? `You reached ${s.waves > 3 ? 'boss' : 'wave'} ${s.wave} of ${s.waves}` : 'You lose';
-  const mine = net?.view?.players[G.me].rematch;
-  return `<h2>${w === G.me || two() && w !== 'draw' ? icon('trophy') + ' ' : ''}${title}</h2><p>The battle lasted ${s.round} rounds.</p>
+  const title = w === 'draw' ? 'It ends in a draw' : neutral() ? `${sideName(w)} wins` : w === G.me ? (s.waves ? 'You cleared every wave' : 'You win') : s.waves ? `You reached ${s.waves > 3 ? 'boss' : 'wave'} ${s.wave} of ${s.waves}` : 'You lose';
+  const v = net?.view, mine = !watching() && v?.players[G.me].rematch, theirs = v && !watching() && v.players[1 - G.me].rematch;
+  const lobby = v && (!watching() || v.host === v.id) ? '<button type="button" data-act="tolobby" data-k="tolobby">Back to the lobby</button>' : '';
+  return `<h2>${(neutral() ? w !== 'draw' : w === G.me) ? icon('trophy') + ' ' : ''}${title}</h2><p>The battle lasted ${s.round} rounds.</p>
   <div class="tablewrap"><table class="results"><thead><tr><th>Creature</th><th>Damage</th><th>Taken</th><th>Healed</th><th>Breaks</th><th>KOs</th></tr></thead><tbody>${all.map(u => `<tr class="${top && u.st.dealt === top ? 'best' : ''}"><th class="t${u.owner}">${icon(u.id)} ${E.nameOf(u)}</th><td>${u.st.dealt}</td><td>${u.st.taken}</td><td>${u.st.healed}</td><td>${u.st.broke}</td><td>${u.st.kos}</td></tr>`).join('')}</tbody></table></div>
-  <div class="btns"><button type="button" class="main" data-act="rematch" data-k="rematch" ${mine ? 'disabled' : ''}>${mine ? 'Waiting for your opponent' : 'Rematch'}</button><button type="button" data-act="newteam" data-k="newteam">Change teams</button><button type="button" data-act="log" data-k="log">Battle log</button></div><div class="logbox endlog"><h3>Battle log</h3><ol class="log" id="p-log" tabindex="0" aria-label="Battle log"></ol></div>`;
+  ${watching() ? '<p>The players can have a rematch, or everyone can go back to the lobby.</p>' : theirs && !mine ? `<p><b>${foeName(1 - G.me)}</b> wants a rematch.</p>` : ''}<div class="btns">${watching() ? '' : `<button type="button" class="main" data-act="rematch" data-k="rematch" ${mine ? 'disabled' : ''}>${mine ? 'Waiting for your opponent' : 'Rematch'}</button><button type="button" data-act="newteam" data-k="newteam">Change teams</button>`}${lobby}<button type="button" data-act="log" data-k="log">Battle log</button></div><div class="logbox endlog"><h3>Battle log</h3><ol class="log" id="p-log" tabindex="0" aria-label="Battle log"></ol></div>`;
 }
 // Glides creatures from where they were drawn to where they are now, instead of jumping.
 const spots = () => { const m = new Map(); document.querySelectorAll('#b-board [data-fig], #b-board [data-plate]').forEach(el => m.set(el.dataset.fig ? 'f' + el.dataset.fig : 'p' + el.dataset.plate, el.getBoundingClientRect())); return m; };
@@ -434,7 +471,7 @@ function putBoard(html) {
 }
 function drawBattle() {
   if (!$('#battle')) app.innerHTML = battleShell();
-  const bt = $('#battle'); bt.className = `battle ${fast ? 'isfast' : ''} ph-${G.phase} side-${two() ? (G.phase === 'play' ? G.before.active : G.state.active) : G.me}`;
+  const bt = $('#battle'); bt.className = `battle ${fast ? 'isfast' : ''} ph-${G.phase} side-${neutral() ? (G.phase === 'play' ? G.before.active : G.state.active) : G.me}`;
   if (G.phase === 'play') return drawPlay();
   $('#b-cap').hidden = G.phase !== 'plan' && G.phase !== 'wait';
   if (G.phase === 'plan') { const x = planParts(); patch('b-cap', planCaption(x)); fitCaption(); putBoard(planBoard(x)); patch('b-panel', planPanel(x)); }
@@ -455,7 +492,7 @@ function startBattle() {
 }
 function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; if (G.state.turn === 1 && G.state.mode === 'duel') G.log.push({ text: flip() }); if (G.state.turn === 1 && G.state.mode === 'duel') return tossCoin(); next(true); }
 // Who won the opening coin flip, for the first turn and the log.
-const flip = () => { const p = G.state.first; return `Coin flip: ${p === G.me && !two() ? 'you go' : named(p) || two() ? `${sideName(p)} goes` : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
+const flip = () => { const p = G.state.first; return `Coin flip: ${p === G.me && !neutral() ? 'you go' : named(p) || neutral() ? `${sideName(p)} goes` : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
 // The opening coin: player 1 on the blue face, player 2 on the red one. The winner is already in the state, the coin only shows it.
 const coinFace = p => { const lead = E.active(G.state, p).sort((a, b) => a.lane - b.lane)[0]; return `<div class="face ${p ? 'tails' : 'heads'}"><span class="disc">${icon(lead.id)}<b>${playerName(p)}</b></span></div>`; };
 const coinScreen = () => `<div class="toss"><h2 id="toss-say" role="status">Who goes first?</h2><div class="air"><div class="hop"><div class="coin" aria-hidden="true">${coinFace(0)}${[-6, -4, -2, 0, 2, 4, 6].map(z => `<i style="transform:translateZ(${z}px)"></i>`).join('')}${coinFace(1)}</div></div><div class="shade"></div></div><button type="button" data-act="landed" data-k="landed">Skip</button></div>`;
@@ -464,7 +501,7 @@ function tossCoin() {
   G.phase = 'coin'; render();
   const fitNames = () => document.querySelectorAll('.disc b').forEach(b => { b.style.fontSize = ''; const k = b.parentNode.clientWidth * .8 / b.offsetWidth; if (k < 1) b.style.fontSize = `${parseFloat(getComputedStyle(b).fontSize) * k}px`; });
   fitNames(); document.fonts?.ready.then(() => { if (on()) fitNames(); });
-  const land = () => { if (!on()) return; $('.coin').style.transform = `rotateX(${end}deg)`; $('#toss-say').textContent = !two() && p === G.me ? 'You go first' : `${playerName(p)} goes first`; $('.toss').classList.add('done', `won${p}`); $('[data-act=landed]').textContent = 'Start battle'; setTimeout(() => { if (on()) next(); }, 1900); };
+  const land = () => { if (!on()) return; $('.coin').style.transform = `rotateX(${end}deg)`; $('#toss-say').textContent = !neutral() && p === G.me ? 'You go first' : `${playerName(p)} goes first`; $('.toss').classList.add('done', `won${p}`); $('[data-act=landed]').textContent = 'Start battle'; setTimeout(() => { if (on()) next(); }, 1900); };
   if (calm.matches) return land();
   const up = $('.air').clientHeight - $('.hop').offsetHeight, y = v => `translateY(${-v}px)`, o = { duration: 2300, delay: 350, fill: 'both' };
   $('.hop').animate([{ transform: y(0), easing: 'cubic-bezier(.2,.7,.4,1)' }, { transform: y(up), offset: .4, easing: 'cubic-bezier(.6,0,.8,.3)' }, { transform: y(0), offset: .8, easing: 'ease-out' }, { transform: y(up * .13), offset: .88, easing: 'ease-in' }, { transform: y(0), offset: .95 }, { transform: y(0) }], o);
@@ -478,12 +515,12 @@ function takeTurn(orders) {
 }
 function play(before, events, after) {
   G.before = before; G.events = events; G.state = after; G.at = 0; G.stage = 'act'; G.draft = newDraft(); G.msg = '';
-  G.playTitle = `Round ${before.round}. ${two() ? sideName(before.active) + "'s turn" : before.active === G.me ? 'Your turn' : (E.active(before, 1).some(u => E.dataOf(u).boss) ? "The boss's turn" : `${sideName(before.active)}'s turn`)}`;
+  G.playTitle = `Round ${before.round}. ${neutral() ? sideName(before.active) + "'s turn" : before.active === G.me ? 'Your turn' : (E.active(before, 1).some(u => E.dataOf(u).boss) ? "The boss's turn" : `${sideName(before.active)}'s turn`)}`;
   G.logBase = G.log.length;
   G.log.push({ turn: true, text: G.playTitle }, ...events.map(e => ({ text: say(e.text, e.view.units) + newsText(e) })));
   if (!events.length) return next();
   // You already watched your own creatures move while planning, so playback starts at the first action.
-  let from = 0; if (two() || before.active === G.me) while (from < events.length && ['step', 'swap'].includes(events[from].kind)) from++;
+  let from = 0; if (two() || (!watching() && before.active === G.me)) while (from < events.length && ['step', 'swap'].includes(events[from].kind)) from++;
   if (from) { G.at = from - 1; G.stage = 'done'; }
   G.phase = 'play'; render(); playFrom(from);
 }
@@ -493,7 +530,7 @@ function next() {
   if (net?.queued) { const v = net.queued; net.queued = null; return showOnline(v); }
   const s = G.state;
   if (s.phase === 'over') { G.phase = 'over'; return render(); }
-  if (G.mode === 'online') { G.phase = s.active === G.me ? 'plan' : 'wait'; return render(); }
+  if (G.mode === 'online') { G.phase = !watching() && s.active === G.me ? 'plan' : 'wait'; return render(); }
   if (!two() && s.active !== G.me) {
     const me = playing; G.phase = 'wait2';
     if (!$('#battle')) { app.innerHTML = ''; G.phase = 'plan'; G.draft = newDraft(); drawIdle(); }
@@ -509,7 +546,7 @@ async function call(fn, body = {}) {
   const x = await r.json().catch(() => ({ error: 'The server sent something unexpected. Try again.' })); if (!r.ok) throw Object.assign(new Error(x.error), { status: r.status }); return x;
 }
 function connect(seat) {
-  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', me: seat.side, p: seat.side, screen: 'setup', step: 'draft' }; G.names[G.me] = cleanName(store.get('name', '')); G.pools[G.me] = savedPool();
+  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', screen: 'room', step: 'lobby' };
   store.set('seat', seat, 'sessionStorage'); if (location.hash) history.replaceState(null, '', location.pathname);
   openStream(); render();
 }
@@ -519,14 +556,24 @@ function openStream() {
   es.onmessage = m => onView(JSON.parse(m.data));
   es.onerror = () => { if (es.readyState !== EventSource.CLOSED) return; setTimeout(async () => { if (net?.es !== es) return; try { await call('check'); openStream(); } catch (e) { if (e.status && e.status < 500) { leave(); G.msg = e.message; render(); } else if (net?.es === es) es.onerror(); } }, 1500); };
 }
-function onView(v) {
-  if (!net) return; const first = net.view == null; net.view = v;
+// again: you were in the Dex and are coming back to whatever the room is doing now.
+function onView(v, again = false) {
+  if (!net) return; const first = net.view == null || again; net.view = v;
+  if (G.me !== (v.side ?? 0)) G.me = G.p = v.side ?? 0;
+  // The Dex stays open while people gather, and for spectators. Players are taken to their picks when the match starts.
+  if (G.screen === 'dex' && !again && (v.stage === 'lobby' || v.side == null)) return render();
+  if (v.stage === 'lobby') {
+    net.seq = v.seq; net.queued = null;
+    if (G.step !== 'lobby' || G.screen !== 'room') { const msg = G.screen === 'room' ? G.msg : ''; playing++; if (dlg.open) dlg.close(); G = { ...fresh(), mode: 'online', me: v.side ?? 0, p: v.side ?? 0, screen: 'room', step: 'lobby', msg }; }
+    return render();
+  }
   if (!v.state) {
-    net.seq = v.seq; if (G.screen === 'battle') { G.screen = 'setup'; playing++; }
+    net.seq = v.seq; net.queued = null; if (G.screen === 'battle') { G.screen = 'setup'; playing++; }
+    if (v.side == null) { if (v.pools) G.pools = v.pools; G.step = 'watch'; G.screen = 'watch'; return render(); }
     if (v.pools) {
       G.pools = v.pools; if (first && v.myTeam) G.teams[G.me] = v.myTeam;
-      if (v.myTeam) { G.step = 'form'; G.screen = 'waiting'; } else if (G.step === 'draft') { G.step = 'reveal'; G.screen = 'reveal'; } else if (G.step === 'form') { if (G.screen === 'waiting') G.screen = 'setup'; }
-    } else { if (v.myPool) G.pools[G.me] = v.myPool; if (G.step !== 'draft') goDraft(G.me); G.screen = v.myPool ? 'waiting' : 'setup'; }
+      if (v.myTeam) { G.step = 'form'; G.screen = 'waiting'; } else if (G.step === 'form') { if (G.screen === 'waiting') G.screen = 'setup'; } else if (G.step !== 'reveal') { G.step = 'reveal'; G.screen = 'reveal'; }
+    } else { if (G.step !== 'draft') { G.pools[G.me] = savedPool(); goDraft(G.me); } if (v.myPool) G.pools[G.me] = v.myPool; G.screen = v.myPool ? 'waiting' : 'setup'; }
     return render();
   }
   if (v.seq === net.seq) { if (G.screen === 'battle' && ['wait', 'over'].includes(G.phase)) render(); return; }
@@ -540,7 +587,7 @@ function showOnline(v) {
   if (G.screen !== 'battle') { G.screen = 'battle'; app.innerHTML = ''; }
   play(v.before, v.events, v.state);
 }
-function leave() { net?.es.close(); net = null; store.set('seat', null, 'sessionStorage'); playing++; G = fresh(); }
+function leave() { if (net) fetch('api/leave', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: net.code, token: net.token }) }).catch(() => {}); net?.es.close(); net = null; store.set('seat', null, 'sessionStorage'); playing++; G = fresh(); }
 
 /* ---------- dialogs ---------- */
 function openDialog(html) { dlg.innerHTML = `<button type="button" class="quiet close" data-act="close">Close</button>${html}`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
@@ -563,6 +610,7 @@ function laneDialog(s, p, l) { const t = s.tiles[p][l]; openDialog(`<h2>Lane ${l
 const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <p>Knock out all 4 enemy creatures. Each side has 3 on the field and 1 in reserve, spread over 5 lanes.</p>
   <h3>Choosing a team</h3><p>Against the CPU or another player, both sides secretly choose 6 creatures. Once both are locked in, the sixes are revealed. Each side then chooses 4 of its own 6 and where they start, and the other side finds out when the battle begins. Both sides can have the same creature. For waves and bosses you choose 4 right away.</p>
+  <h3>Playing online</h3><p>Creating or joining a room takes you to its lobby. The first two people take the player seats and everyone else watches from the spectator stands. You can move between an open seat and the stands yourself. The host can move anyone, set who plays next and start the match. Spectators see each side's 6 once both are locked in, then watch the battle live.</p>
   <h3>Your turn</h3><p>Sides take turns. First move: drag any creature to any open lane, or tap it and tap the lane. Drop it on an ally to start a joint attack, with the ally as leader. Drag your reserve onto a creature to swap them. Press and hold any creature, on either side, to see its stats, or use the Stats button. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
   <h3>Attacks</h3><p>Each creature has a basic attack that follows its arrows, a skill with a cooldown, and a special. The special charges when the creature lands attacks, gets hit, or uses certain skills. Creatures attack with whichever is higher, physical or special attack, against the matching defense. Any attack has a 10% chance of a critical hit for 50% more damage.</p>
   <h3>Effects</h3><p>A creature shows an icon for every effect on it: red for harmful, green for helpful.</p><ul class="fxs glossary">${[...E.HARMFUL, ...Object.keys(E.FX_TEXT).filter(k => !bad(k))].map(k => `<li>${fxIcon(k)} <b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>
@@ -576,15 +624,19 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <h3>Long battles</h3><p>In 4 against 4 battles, all damage grows by 10% each round after round ${RULES.duskRound}.</p>`);
 
 /* ---------- drawing and input ---------- */
-const SCREENS = { home: homeScreen, dex: dexScreen, setup: setupScreen, reveal: revealScreen, handoff: handoffScreen, lobby: lobbyScreen, waiting: waitScreen };
+const SCREENS = { home: homeScreen, dex: dexScreen, setup: setupScreen, reveal: revealScreen, handoff: handoffScreen, lobby: lobbyScreen, room: roomScreen, waiting: waitScreen, watch: watchScreen };
 let lastScreen = '';
 function render() {
   const fit = G.screen === 'battle';
   document.body.classList.toggle('fit', fit); $('#restart').hidden = G.screen === 'home';
-  $('#restart').textContent = G.screen === 'dex' ? 'Back to menu' : 'Quit to menu';
+  $('#restart').textContent = net ? (G.screen === 'dex' ? 'Back to the room' : 'Leave room') : G.screen === 'dex' ? 'Back to menu' : 'Quit to menu';
   if (fit && G.phase === 'coin') { if (!$('.toss')) app.innerHTML = coinScreen(); }
   else if (fit) { if ($('.toss')) app.innerHTML = ''; drawBattle(); }
-  else { const k = document.activeElement?.dataset?.k, y = scrollY; app.innerHTML = SCREENS[G.screen](); if (k) app.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true }); if (lastScreen !== G.screen) scrollTo(0, 0); else scrollTo(0, y); }
+  else {
+    // Someone else's move can redraw this screen while you type, so what you typed and the cursor are put back.
+    const at = document.activeElement, k = at?.dataset?.k, y = scrollY, typed = at?.matches('input[type=text], input[type=search]') ? [at.value, at.selectionStart, at.selectionEnd] : null; app.innerHTML = SCREENS[G.screen]();
+    const el = k ? app.querySelector(`[data-k="${k}"]`) : at?.id === 'code' ? $('#code') : null; el?.focus({ preventScroll: true }); if (el && typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); }
+    if (lastScreen !== G.screen) scrollTo(0, 0); else scrollTo(0, y); }
   lastScreen = G.screen;
 }
 const goHome = () => { if (net) leave(); playing++; G = fresh(); render(); };
@@ -693,11 +745,14 @@ document.addEventListener('dragstart', e => e.preventDefault());
 
 // Adds or removes the creature on show.
 function flipPick() { if (G.step === 'draft') { const p = G.pools[G.p], k = p.indexOf(G.focus); if (k >= 0) p.splice(k, 1); else if (p.length < POOL_SIZE) p.push(G.focus); G.msg = ''; return render(); } const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus); if (i >= 0) { const [x] = t.splice(i, 1), r = t.find(y => y.lane == null); if (x.lane != null && r) r.lane = x.lane; } else if (t.length < TEAM_SIZE) addTo(t, G.focus); G.msg = ''; render(); }
+// Asks the room for something. The answer arrives as a new view, so only problems need showing.
+async function ask(fn, body) { G.msg = ''; try { await call(fn, body); } catch (e) { G.msg = e.message; render(); } }
+let nameWait = 0;
 const savedNames = m => (['cpu', 'two'].includes(m) ? [cleanName(store.get('name', '')), m === 'two' ? cleanName(store.get('name2', '')) : ''] : ['', '']);
 const ACT = {
   landed: () => { if (G.phase === 'coin') next(); },
   rules: rulesDialog, close: () => dlg.close(),
-  restart: () => { if (G.screen === 'battle' && G.phase !== 'over') openDialog(`<h2>Quit this battle?</h2><p>${G.mode === 'online' ? 'You will leave the room and your opponent cannot continue.' : 'Your progress in this battle is lost.'}</p><div class="btns"><button type="button" class="main" data-act="quit">Quit</button><button type="button" data-act="close">Keep playing</button></div>`); else goHome(); },
+  restart: () => { if (net && G.screen === 'dex') return ACT.backroom(); if (net && !watching() && net.view?.stage === 'match' && G.phase !== 'over' || !net && G.screen === 'battle' && G.phase !== 'over') openDialog(`<h2>${G.mode === 'online' ? 'Leave the room?' : 'Quit this battle?'}</h2><p>${G.mode === 'online' ? 'You will leave the room, and the match ends for everyone.' : 'Your progress in this battle is lost.'}</p><div class="btns"><button type="button" class="main" data-act="quit">${G.mode === 'online' ? 'Leave' : 'Quit'}</button><button type="button" data-act="close">Keep playing</button></div>`); else goHome(); },
   quit: () => { dlg.close(); goHome(); },
   mode: d => { const m = d.id; if (m === 'dex') { dex = freshDex(); G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m) }; if (versus()) { G.pools[0] = savedPool(); goDraft(0); } else { const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } } render(); },
   level: d => { level = d.id; store.set('level', level); render(); },
@@ -715,7 +770,7 @@ const ACT = {
   ready: async () => {
     const t = G.teams[G.p], pool = G.pools[G.p], draft = G.step === 'draft'; if (setupError()) return;
     if (draft && (G.p === 0 || G.mode === 'online')) store.set('pool', pool);
-    if (G.mode === 'online') { try { await (draft ? call('pool', { pool, name: G.names[G.p] }) : call('team', { team: t })); } catch (e) { G.msg = e.message; render(); } return; }
+    if (G.mode === 'online') { try { await (draft ? call('pool', { pool }) : call('team', { team: t })); } catch (e) { G.msg = e.message; render(); } return; }
     if (G.step === 'solo') { store.set('team', t); return startBattle(); }
     if (two() && G.p === 0) { G.next = { p: 1, step: G.step }; G.screen = 'handoff'; return render(); }
     if (draft) { if (G.mode === 'cpu') G.pools[1] = randomPool(); G.screen = 'reveal'; return render(); }
@@ -724,7 +779,15 @@ const ACT = {
   },
   toform: () => { goForm(two() ? 0 : G.me); render(); },
   taken: () => { (G.next.step === 'form' ? goForm : goDraft)(G.next.p); render(); },
-  create: async () => { try { connect(await call('create')); } catch (e) { G.msg = e.message; render(); } },
+  opendex: () => { dex = freshDex(); G.msg = ''; G.focus = savedPool()[0] || 'dragon'; G.screen = 'dex'; render(); },
+  backroom: () => { net.seq = null; G.screen = 'room'; onView(net.view, true); },
+  plan: () => { const p = savedPool(), i = p.indexOf(G.focus); if (i >= 0) p.splice(i, 1); else if (p.length < POOL_SIZE) p.push(G.focus); store.set('pool', p); render(); },
+  planclear: () => { store.set('pool', []); render(); },
+  arrange: d => ask('move', { who: d.who, to: /^\d$/.test(d.to) ? +d.to : d.to }),
+  swapsides: () => ask('move', { who: net.view.seats[0], to: 1 }),
+  start: () => ask('start'),
+  tolobby: () => ask('lobby'),
+  create: async () => { try { connect(await call('create', { name: store.get('name', '') })); } catch (e) { G.msg = e.message; render(); } },
   unlock: async () => { try { await call(...(G.step === 'form' ? ['team', { team: null }] : ['pool', { pool: null }])); } catch (e) { G.msg = e.message; render(); } },
   copy: async () => { try { await navigator.clipboard.writeText(roomLink()); G.copied = true; } catch { openDialog(`<h2>Room link</h2><p class="link">${roomLink()}</p>`); } render(); setTimeout(() => { G.copied = false; if (G.screen !== 'battle') render(); }, 1800); },
 
@@ -765,12 +828,14 @@ const ACT = {
   log: () => openDialog(`<h2>Battle log</h2><ol class="log full">${G.log.map(x => (x.turn ? `<li class="turn">${x.text}</li>` : `<li>${x.text}</li>`)).join('')}</ol>`),
 };
 document.addEventListener('click', e => { if (badgeTap(e)) return; const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });
-document.addEventListener('input', e => { if ('name' in e.target.dataset) { G.names[G.p] = cleanName(e.target.value); store.set(nameKey(), G.names[G.p]); return; } const k = e.target.dataset.dex; if (k !== 'q') return; dex.q = e.target.value; $('#dexcards').innerHTML = dexCards(); const c = $('[data-k=dexclear]'); c.disabled = !['q', ...Object.keys(FILTERS)].some(x => dex[x]); });
+document.addEventListener('input', e => { if ('name' in e.target.dataset) { const n = cleanName(e.target.value); G.names[G.p] = n; store.set(nameKey(), n); clearTimeout(nameWait); if (net) nameWait = setTimeout(() => { if (net) ask('name', { name: n }); }, 350); return; } const k = e.target.dataset.dex; if (k !== 'q') return; dex.q = e.target.value; $('#dexcards').innerHTML = dexCards(); const c = $('[data-k=dexclear]'); c.disabled = !['q', ...Object.keys(FILTERS)].some(x => dex[x]); });
 document.addEventListener('change', e => { const k = e.target.dataset.dex; if (!k || k === 'q') return; dex[k] = e.target.value; if (k === 'sort') dex.down = !['no', 'name', 'type', 'from'].includes(dex.sort); const l = dexList(); if (l.length && !l.some(c => c.id === G.focus)) G.focus = l[0].id; render(); });
-document.addEventListener('submit', async e => { if (!e.target.dataset.form) return; e.preventDefault(); const code = new FormData(e.target).get('code').trim().toUpperCase(); G.code = code; try { connect(await call('join', { code })); } catch (x) { G.msg = x.message; render(); } });
+document.addEventListener('submit', async e => { if (!e.target.dataset.form) return; e.preventDefault(); const code = new FormData(e.target).get('code').trim().toUpperCase(); G.code = code; try { connect(await call('join', { code, name: store.get('name', '') })); } catch (x) { G.msg = x.message; render(); } });
 document.addEventListener('keydown', e => { if (G.screen === 'battle' && G.phase === 'play' && !dlg.open && (e.key === ' ' || e.key === 'ArrowRight') && !e.target.closest('button')) { e.preventDefault(); ACT.next(); } });
 
 const seat = store.get('seat', null, 'sessionStorage'), invite = /^#([A-Za-z]{4})$/.exec(location.hash)?.[1];
-if (invite && (!seat || seat.code !== invite.toUpperCase())) { G.screen = 'lobby'; G.code = invite.toUpperCase(); call('join', { code: invite }).then(connect).catch(x => { G.msg = x.message; render(); }); }
+if (invite && (!seat || seat.code !== invite.toUpperCase())) { G.screen = 'lobby'; G.code = invite.toUpperCase(); call('join', { code: invite, name: store.get('name', '') }).then(connect).catch(x => { G.msg = x.message; render(); }); }
 else if (seat) connect(seat);
+// An invite link opened in a tab that already has the game only changes the address, so start again from there.
+addEventListener('hashchange', () => { if (/^#[A-Za-z]{4}$/.test(location.hash)) location.reload(); });
 render();

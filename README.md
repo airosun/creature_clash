@@ -15,7 +15,7 @@ Needs Node 18 or newer. There is nothing to install.
 
 ## Modes
 
-CPU battle, waves with a boss, boss rush, online rooms with a 4-letter code, two players on one device, and the Creature Dex. Online rooms live in the server's memory, so a restart or a new deploy closes them.
+CPU battle, waves with a boss, boss rush, online rooms with a 4-letter code (a lobby with two player seats, spectator stands and a host who arranges them), two players on one device, and the Creature Dex. Online rooms live in the server's memory, so a restart or a new deploy closes them.
 
 ## The rules in short
 
