@@ -26,19 +26,24 @@ function hitValue(s, a, v, power, opt, brk = 0) {
   return x;
 }
 const SUPPORT = {
-  phoenix: (s, u) => 34 + (u.hp / u.max < 0.7 ? 14 : 0), minotaur: () => 22, hydra: (s, u) => Math.min(u.max * 0.15, u.max - u.hp) * 1.1 + 12, thunderbird: () => 44, golem: () => 36, centaur: (s, u) => (E.has(u, 'sure') ? 0 : 40),
+  phoenix: (s, u) => 34 + (u.hp / u.max < 0.7 ? 14 : 0), minotaur: () => 22, hydra: (s, u) => Math.min(u.max * 0.15, u.max - u.hp) * 1.1 + 12, thunderbird: () => 44, golem: () => 36, centaur: (s, u) => (E.has(u, 'sure') ? 0 : 40), orochi: (s, u) => Math.min(u.max * 0.2, u.max - u.hp) * 0.9 + (E.has(u, 'drunk') ? 0 : 26),
 };
 export function bestAct(s, u, lane = u.lane) {
   const d = E.dataOf(u), foe = 1 - u.owner, out = [];
   for (const kind of ['basic', 'skill', 'special']) {
     if (E.readyError(s, u, kind)) continue;
-    const mv = d[kind];
+    const mv = E.moveOf(u, kind), src = mv.src || u.id;
     if (mv.power) {
-      const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v) => n + hitValue(s, u, v, E.powerOf(s, u, mv, lane) * E.finisher(mv, v.u) * (E.has(u, 'twin') ? 1.5 : 1) * (E.has(u, 'sure') ? 1.4 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0) + (mv.leech ? 15 : 0) + (mv.drain ? Math.min(mv.drain, v.u.charge) * 0.4 : 0), 0) + (mv.ground ? 8 : 0);
+      const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v, i, vs) => n + hitValue(s, u, v, E.powerOf(s, u, mv, lane) * E.finisher(mv, v.u, lane) * (mv.bites ? mv.bites / vs.length : 1) * (u.id === 'orochi' && vs.length > 1 ? R.heads : 1) * (E.has(u, 'twin') ? 1.5 : 1) * (E.has(u, 'sure') ? 1.4 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0) + (mv.leech ? 15 : 0) + (mv.drain ? Math.min(mv.drain, v.u.charge) * 0.4 : 0) + (u.id === 'wyvern' ? 14 : 0) + (u.id === 'kumiho' ? Math.min(R.bead, v.u.charge) * 0.8 : 0) + (mv.dream && v.dir === 'center' ? 35 : 0) + (u.id === 'ravens' && vs.length > 1 ? 4 : 0) + (mv.reap && E.damageOf(s, u, v.u, mv.power) >= v.u.hp ? 60 : 0), 0) + (mv.team ? 6 : 0) + (mv.ground ? 8 : 0);
       if (mv.aim === 'pick') for (let l = 0; l < LANES; l++) out.push({ kind, target: l, v: score([l]) });
       else if (mv.aim === 'random3') out.push({ kind, v: score([0, 1, 2, 3, 4]) * 0.6 });
       else out.push({ kind, v: score(E.aimLanes(u, mv, null, lane)) });
       if (kind === 'special') out.at(-1).v *= 1;   // specials are strong enough to win on their own numbers
+    } else if (mv.copy) {
+      // Worth it when the new type or stats hit harder than its own, and it is not already changed.
+      if (!E.has(u, 'shape')) for (let l = 0; l < LANES; l++) { const v = E.inLane(s, foe, l)[0]; if (!v) continue; const x = E.dataOf(v), foes = E.active(s, foe), good = t => foes.reduce((n, f) => n + E.typeMult([t], E.dataOf(f).type) - E.typeMult([E.dataOf(f).type], t), 0) / foes.length; out.push({ kind, target: l, v: 12 + (good(x.type) - good(d.type)) * 45 + (Math.max(x.pa, x.sa) - Math.max(d.pa, d.sa)) * 0.3 + (x.pd + x.sd - d.pd - d.sd) * 0.25 }); }
+    } else if (mv.trade) {
+      const v = E.active(s, foe).filter(x => !x.lead && !E.dataOf(x).boss); if (v.length > 1) out.push({ kind, target: v[0].lane, v: 30 });
     } else if (mv.mark) {
       for (let l = 0; l < LANES; l++) { const v = E.inLane(s, foe, l)[0]; if (v && !E.has(v, 'omen')) out.push({ kind, target: l, v: 30 + Math.min(v.hp, 200) * 0.06 }); }
     } else if (mv.aim === 'ally' && mv.heal) {
@@ -49,11 +54,11 @@ export function bestAct(s, u, lane = u.lane) {
       out.push({ kind, v });
     } else if (mv.aim === 'ally') {
       const t = E.active(s, u.owner).filter(x => !E.has(x, 'might') && E.canAct(x)).sort((a, b) => b.charge - a.charge)[0];
-      if (t) out.push({ kind, target: t.uid, v: SUPPORT[u.id](s, u) });
+      if (t) out.push({ kind, target: t.uid, v: SUPPORT[src](s, u) });
     } else if (mv.aim === 'maze') {
       const open = [0, 1, 2, 3, 4].filter(l => !E.inLane(s, foe, l).length);
       if (open.length) out.push({ kind, target: open.slice(0, 2), v: SUPPORT.minotaur() });
-    } else out.push({ kind, v: kind === 'special' ? 100 : SUPPORT[u.id](s, u) });
+    } else out.push({ kind, v: kind === 'special' ? 100 : SUPPORT[src](s, u) });
   }
   return out.sort((a, b) => b.v - a.v)[0];
 }
@@ -71,12 +76,13 @@ function danger(s, u, lane) {
   let n = 0;
   for (const e of E.active(s, 1 - u.owner)) if (!E.dataOf(e).boss && E.canAct(e) && E.aimLanes(e, E.moveOf(e, 'basic')).includes(lane)) n += E.damageOf(s, e, u, E.moveOf(e, 'basic').power) * (E.sideOfHit(e.lane, lane) === E.dataOf(u).weak ? 1.3 : 1);
   const t = s.tiles[u.owner][lane];
-  if (t.fire && E.dataOf(u).type !== 'Fire') n += 90; if (t.ice && u.id !== 'yeti') n += 60; if (t.dark && E.dataOf(u).type !== 'Dark') n += 45; if (t.light) n -= Math.min(40, u.max - u.hp);
+  if (t.fire && E.dataOf(u).type !== 'Fire' && u.id !== 'bakeneko') n += 90; if (t.ice && u.id !== 'yeti') n += 60; if (t.dark && E.dataOf(u).type !== 'Dark') n += 45; if (t.light) n -= Math.min(40, u.max - u.hp);
   if (u.id === 'pegasus') n -= t.fire ? 90 : t.ice ? 60 : t.dark ? 45 : 0;
   const it = s.intent;
   if (it && u.owner === 0 && it.kind === 'cols' && it.lanes.includes(lane)) n += it.charge && !it.wound ? 150 : 420;
   if (E.inLane(s, 1 - u.owner, lane).some(x => x.id === 'medusa')) n += 25;
   if (lane !== u.lane && E.inLane(s, 1 - u.owner, u.lane).some(x => x.id === 'cerberus')) n += u.max * 0.2;
+  if (lane !== u.lane && E.inLane(s, 1 - u.owner, lane).some(x => x.id === 'scylla')) n += R.strait * 2.5;
   return n * 0.22;
 }
 export function botOrders(s, level = s.difficulty || 'normal', rand = Math.random) {
@@ -113,7 +119,7 @@ export function botOrders(s, level = s.difficulty || 'normal', rand = Math.rando
         for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u, x.u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = (E.dataOf(x.u).boss ? members.length : 1) + (combo?.brk || 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken && !E.has(x.u, 'steady')) v += x.u.brk <= cuts ? 60 : 10 * cuts; }
         if (combo && vs.length) v += comboValue(s, combo, members, vs);
       } else {
-        const support = u.id === 'unicorn' || u.id === 'yeti' || u.id === 'siren' ? us.map(x => x.lane).join('') : '';
+        const support = ['unicorn', 'yeti', 'siren', 'pegasus', 'ravens', 'tengu'].includes(u.id) ? us.map(x => x.lane).join('') : '';
         const k = `${u.uid}|${u.lane}|${support}|${siren ? foes.map(f => f.lane).join('') : ''}`, a = (memo[k] ||= bestAct(s, u) || { kind: 'basic', v: 0 });
         act[u.uid] = { kind: a.kind, ...(a.target != null ? { target: a.target } : {}) }; v += a.v;
       }

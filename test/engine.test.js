@@ -247,7 +247,7 @@ test('everything that lands on a creature or lane is announced', () => {
       for (const e of [...r.events, { news: [], view: r.state, kind: 'end' }]) {
         for (const u of e.view.units) {
           const o = prev.units.find(x => x.uid === u.uid); if (u.ko || u.lane == null || u.id === 'caladrius') continue;   // what Caladrius takes on is announced one event later
-          for (const f in u.fx) if (!o.fx[f] || u.fx[f].left > o.fx[f].left) assert.ok(e.news.some(n => n.uid === u.uid && n.text === E.FX_TEXT[f][0]), `${f} on ${u.id} during ${e.kind}`);
+          for (const f in u.fx) if (!o.fx[f] || u.fx[f].left > o.fx[f].left) assert.ok(e.news.some(n => n.uid === u.uid && n.text.startsWith(E.FX_TEXT[f][0])), `${f} on ${u.id} during ${e.kind}`);
           if (u.hp > o.hp && e.kind !== 'rebirth') assert.ok(e.news.some(n => n.uid === u.uid && n.text === `+${u.hp - o.hp} HP`) || e.news.filter(n => n.uid === u.uid && /HP$/.test(n.text)).length, `healing on ${u.id} during ${e.kind}`);
         }
         for (const p of [0, 1]) for (let l = 0; l < 5; l++) for (const g in e.view.tiles[p][l]) if (!prev.tiles[p][l][g]) assert.ok(e.news.some(n => n.side === p && n.lane === l && n.tone === 'ground'), `${g} during ${e.kind}`);
@@ -262,4 +262,66 @@ test('the CPU fields a legal four from its six, and better ones when it is not o
   let edge = 0; const sum = (t, foes) => t.reduce((n, x) => n + foes.reduce((m, f) => m + E.typeMult([CREATURES[x.id].type], CREATURES[f].type) - E.typeMult([CREATURES[f].type], CREATURES[x.id].type), 0), 0);
   for (let i = 0; i < 300; i++) { const a = randomPool(), b = randomPool(); assert.equal(E.poolError(a), null); for (const l of ['easy', 'normal', 'hard']) assert.equal(E.teamError(botTeam(a, b, l), a), null); edge += sum(botTeam(a, b, 'hard'), b) - sum(botTeam(a, b, 'easy'), b); }
   assert.ok(edge > 0);
+});
+
+/* ---------- creatures 25 to 32 ---------- */
+const calm = s => { s.dry = true; return s; };   // no misses and no critical hits, so numbers can be compared
+const act = (s, a, t) => { const r = E.resolveTurn(calm(s), { act: { a0: { kind: a, ...(t != null ? { target: t } : {}) } } }); assert.equal(r.error, undefined); return r; };
+const ready = s => { u(s, 'a0').charge = 100; return s; };
+const lost = (r, id) => u(r, id).st.taken;
+
+test('Wyvern stacks Venom up to 3, it hurts at the end of the target\'s turn, and Venom Burst feeds on it', () => {
+  let s = lay('wyvern@2', 'golem@4 dragon@2'); let r;
+  for (let i = 1; i <= 4; i++) { r = act(s, 'basic'); assert.equal(u(r, 'b1').fx.venom.n, Math.min(3, i)); const hp = u(r, 'b1').hp; r = E.resolveTurn(r.state, {}); if (u(r, 'b1').ko) break; assert.equal(hp - u(r, 'b1').hp, R.venom * Math.min(3, i)); s = r.state; u(s, 'b1').hp = 300; }
+  const a = ready(lay('wyvern@2', 'dragon@2')), b = ready(lay('wyvern@2', 'dragon@2')); u(b, 'b0').fx.venom = { left: 3, n: 3 };
+  assert.ok(Math.abs(lost(act(b, 'special'), 'b0') / lost(act(a, 'special'), 'b0') - 1.45) < 0.03);
+});
+test('Orochi: Eight Heads, sake and 8 bites', () => {
+  const one = lost(act(lay('orochi@2', 'yeti@2'), 'basic'), 'b0'), two = lost(act(lay('orochi@2', 'yeti@2 griffin@4 dragon@3'), 'basic'), 'b0'); assert.ok(Math.abs(two / one - 1.2) < 0.05);
+  const s = lay('orochi@2', 'dragon@2'); u(s, 'a0').hp = 100; const r = act(s, 'skill'); assert.equal(u(r, 'a0').hp, 100 + Math.round(u(s, 'a0').max * 0.2)); assert.ok(u(r, 'a0').fx.drunk);
+  assert.ok(E.damageOf(r.state, u(r, 'a0'), u(r, 'b0'), 50) > E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 50) * 1.35);
+  const bites = lost(act(ready(lay('orochi@2', 'griffin@0')), 'special'), 'b0'), each = E.damageOf(s, u(s, 'a0'), u(lay('orochi@2', 'griffin@0'), 'b0'), 26); assert.ok(bites >= each * 8 || bites === CREATURES.griffin.hp);
+});
+test('Huginn and Muninn copy the last enemy skill, and hit 2 for extra charge', () => {
+  let s = lay('ravens@2', 'cerberus@2 dragon@4'); assert.equal(E.moveOf(u(s, 'a0'), 'skill').power, 50);
+  s.active = 1; let r = E.resolveTurn(s, { act: { b0: { kind: 'skill' } } }); assert.equal(u(r, 'a0').memo, 'cerberus');
+  const mv = E.moveOf(u(r, 'a0'), 'skill'); assert.equal(mv.power, CREATURES.cerberus.skill.power); assert.equal(mv.name, "Muninn's Memory");
+  r = act(r.state, 'skill'); assert.ok(u(r, 'b0').fx.rooted, 'Clamp Down holds'); assert.equal(u(r, 'a0').cd.skill, 3);
+  const c1 = u(act(lay('ravens@2', 'yeti@1'), 'basic'), 'a0').charge, c2 = u(act(lay('ravens@2', 'yeti@1 dragon@3'), 'basic'), 'a0').charge; assert.equal(c2 - c1, R.thought + R.extraGain);
+  // Every skill in the game can be remembered and used.
+  for (const id of Object.keys(CREATURES)) { const t = lay('ravens@2 dragon@0', 'yeti@1 griffin@3'); u(t, 'a0').memo = id; const a = E.moveOf(u(t, 'a0'), 'skill'); const x = E.resolveTurn(t, { act: { a0: { kind: 'skill', target: { pick: 1, ally: 'a1', maze: [0, 2] }[a.aim] } } }); assert.equal(x.error, undefined, id); assert.ok(x.events.length, id); }
+  r = act(ready(lay('ravens@2 dragon@0', 'yeti@1')), 'special'); assert.ok(u(r, 'a1').fx.sight); const t = r.state; u(t, 'a1').fx.steam = { left: 5 }; t.dry = false;
+  for (let i = 0; i < 40; i++) { const x = JSON.parse(JSON.stringify(t)); x.active = 0; x.rng = i * 991; u(x, 'b0').lane = 0; assert.ok(!E.resolveTurn(x, { act: { a1: { kind: 'basic' } } }).events.some(e => /misses/.test(e.text))); }
+});
+test('Tengu is stronger alone, blows creatures away, and its gale does half to the sides', () => {
+  const near = lost(act(lay('tengu@2 yeti@3', 'golem@2'), 'basic'), 'b0'), alone = lost(act(lay('tengu@2 yeti@4', 'golem@2'), 'basic'), 'b0'); assert.ok(Math.abs(alone / near - 1.2) < 0.05);
+  const r = act(lay('tengu@2', 'yeti@1 griffin@3 dragon@2'), 'skill'); assert.deepEqual(['b0', 'b1', 'b2'].map(x => u(r, x).lane), [0, 4, 3]);
+  const g = act(ready(lay('tengu@2', 'yeti@2')), 'special'), h = act(ready(lay('tengu@2', 'yeti@3')), 'special'); assert.ok(Math.abs(lost(h, 'b0') / lost(g, 'b0') - 0.5) < 0.02);
+});
+test('Kumiho steals charge, heals from a kiss, and is recharged by a knockout', () => {
+  const s = lay('kumiho@2', 'dragon@2 yeti@0'); u(s, 'b0').charge = 50; u(s, 'a0').hp = 100; let r = act(s, 'skill');
+  assert.equal(u(r, 'b0').charge, 50 + R.hurtGain - R.bead); assert.equal(u(r, 'a0').charge, R.bead + R.hitGain); assert.equal(u(r, 'a0').hp, 100 + Math.round(lost(r, 'b0') / 2));
+  const k = ready(lay('kumiho@2', 'dragon@2 yeti@0')); u(k, 'b0').hp = 10; u(k, 'a0').hp = 100; r = act(k, 'special', 2); assert.equal(u(r, 'a0').charge, 100); assert.ok(u(r, 'a0').hp > 180);
+  r = act(ready(lay('kumiho@2', 'dragon@2 yeti@0')), 'special', 0); assert.ok(u(r, 'a0').charge < 100);
+});
+test('Bakeneko drinks lamp oil, ignores fire, takes shapes, and dances harder for the fallen', () => {
+  const s = lay('bakeneko@2', 'dragon@2'); u(s, 'a0').hp = 100; s.tiles[0][2].fire = { left: 3 }; let r = act(s, 'basic'); assert.equal(u(r, 'a0').hp, 100 + Math.round(u(s, 'a0').max * R.lampOil));
+  r = act(lay('bakeneko@2', 'golem@2'), 'skill', 2); const c = u(r, 'a0'), d = E.dataOf(c); assert.equal(d.type, 'Earth'); assert.equal(d.pd, CREATURES.golem.pd); assert.equal(d.weak, 'left'); assert.equal(d.name, 'Bakeneko'); assert.equal(c.max, CREATURES.bakeneko.hp);
+  let n = 0; for (let x = r.state; E.has(u(x, 'a0'), 'shape') && n < 20; n++) { x = E.resolveTurn(x, {}).state; } assert.equal(n, 6, 'lasts its next 3 turns');
+  assert.equal(E.dataOf({ id: 'bakeneko', fx: {} }).type, 'Fire');
+  const a = ready(lay('bakeneko@2', 'golem@2 yeti@0')), b = ready(lay('bakeneko@2', 'golem@2 yeti@0')); u(b, 'b1').ko = true; u(b, 'b1').lane = null; assert.ok(Math.abs(lost(act(b, 'special'), 'b0') / lost(act(a, 'special'), 'b0') - 1.1) < 0.03);
+});
+test('Scylla punishes sailing in, pulls with Charybdis, and shares out 6 bites', () => {
+  const s = lay('scylla@2', 'dragon@0 yeti@4'); s.active = 1; let r = E.resolveTurn(calm(s), { place: { b0: { lane: 2 } } }); assert.equal(CREATURES.dragon.hp - u(r, 'b0').hp, R.strait);
+  const low = lay('scylla@2', 'dragon@0'); low.active = 1; u(low, 'b0').hp = 5; assert.equal(u(E.resolveTurn(calm(low), { place: { b0: { lane: 2 } } }), 'b0').hp, 1);
+  r = act(lay('scylla@2', 'yeti@3'), 'skill'); assert.equal(u(r, 'b0').lane, 2); assert.ok(r.state.tiles[1][2].puddle); assert.ok(!r.state.tiles[1][3].puddle);
+  const six = lost(act(ready(lay('scylla@2', 'golem@2')), 'special'), 'b0'), three = lost(act(ready(lay('scylla@2', 'golem@2 yeti@1')), 'special'), 'b0'); assert.ok(Math.abs(six / three - 2) < 0.05);
+});
+test('Fairy shortens the wait for joint attacks, swaps enemies around, and puts them to sleep', () => {
+  assert.equal(u(hit(lay('fairy@2 dragon@0', 'golem@2'), { a0: { kind: 'basic' } }, { place: { a1: { lane: 2, lead: 'a0' } } }), 'a0').cd.joint, R.jointCd - 1);
+  let r = act(lay('fairy@2', 'dragon@0 yeti@1 kraken@4'), 'skill', 4); assert.deepEqual(['b0', 'b1', 'b2'].map(x => u(r, x).lane), [0, 4, 1]); assert.equal(u(r, 'a0').charge, 20);
+  r = act(lay('fairy@2', 'golem@0 yeti@1'), 'skill', 1); assert.equal(u(r, 'b1').lane, 1, 'Golem cannot be moved'); r = act(lay('fairy@2', 'yeti@1'), 'skill', 1); assert.equal(u(r, 'b0').lane, 1);
+  const s = ready(lay('fairy@2 dragon@3', 'yeti@2 griffin@1')); r = act(s, 'special'); assert.ok(u(r, 'b0').fx.sleep); assert.ok(!u(r, 'b1').fx.sleep); assert.equal(E.canAct(u(r, 'b0')), false); assert.ok(E.canMove(u(r, 'b0')));
+  const t = E.resolveTurn(r.state, { act: { b0: { kind: 'basic' } } }); assert.ok(t.events.some(e => /asleep/.test(e.text))); assert.equal(u(t, 'b0').fx.sleep, undefined);
+  const w = E.resolveTurn(calm(ready(lay('fairy@2 dragon@3', 'yeti@2'))), { act: { a0: { kind: 'special' }, a1: { kind: 'basic' } } }); assert.equal(u(w, 'b0').fx.sleep, undefined, 'the next hit wakes it');
 });

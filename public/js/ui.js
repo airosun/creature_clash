@@ -45,14 +45,17 @@ const nameKey = () => (two() && G.p === 1 ? 'name2' : 'name');
 const playerName = p => named(p) || (G.mode === 'cpu' && p === 1 ? 'CPU' : `Player ${p + 1}`);
 const sideName = p => (two() ? playerName(p) : p === G.me ? 'You' : named(p) || (G.mode === 'online' ? 'Opponent' : 'Enemy'));
 const label = u => (E.dataOf(u).boss ? E.nameOf(u) : `${two() ? `${sideName(u.owner)}'s` : u.owner === G.me ? 'your' : 'enemy'} ${E.nameOf(u)}`);
+const shortOf = u => E.dataOf(u).short || E.nameOf(u), isAre = u => (u.id === 'ravens' ? 'are' : 'is');
 const cap = x => x.replace(/^(<[^>]+>)?([a-z])/, (m, t = '', c) => t + c.toUpperCase());
 // Event text names creatures as @uid and sides as #0 or #1. This turns them into words for whoever is watching.
+// Huginn and Muninn are two birds, so their verbs need the plural.
+const PAIR = '\u0001', PAIR_VERB = Object.fromEntries('uses use,takes take,is are,heals heal,loses lose,drops drop,steals steal,recovers recover,comes come,swaps swap,rises rise,has have,sees see'.split(',').map(x => x.split(' ')));
 function say(text, units) {
   const out = text.replace(/#([01])/g, (m, p) => (two() ? sideName(+p) : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
     const u = units.find(x => x.uid === id); if (!u) return m;
-    const w = label(u); return `<b class="t${u.owner}">${i === 0 || /[.:!] $/.test(text.slice(0, i)) ? w[0].toUpperCase() + w.slice(1) : w}</b>`;
+    const w = label(u); return `${u.id === 'ravens' ? PAIR : ''}<b class="t${u.owner}">${i === 0 || /[.:!] $/.test(text.slice(0, i)) ? w[0].toUpperCase() + w.slice(1) : w}</b>`;
   });
-  return cap(out);
+  return cap(out.replace(new RegExp(`${PAIR}(<b[^>]*>[^<]*</b>) (\\w+)`, 'g'), (m, who, verb) => `${who} ${PAIR_VERB[verb] || verb}`).replaceAll(PAIR, ''));
 }
 const plain = html => html.replace(/<[^>]+>/g, '');
 
@@ -63,11 +66,11 @@ const arrowsIcon = (arrows, down = false) => `<svg class="arrows ${down ? 'down'
 const arrowText = c => c.arrows.map(a => ({ [-1]: 'left', 0: 'straight', 1: 'right' }[a])).join(', ');
 // Which lanes a move covers, drawn as the enemy row above the user's own row.
 function aimIcon(c, mv) {
-  const top = { arrows: c.arrows, front: [0], wide: [-1, 0, 1], diag: [-1, 1], pick: [1], all: [-2, -1, 0, 1, 2], random3: [-2, 0, 1], maze: [-1, 1] }[mv.aim] || [], low = { self: [0], near: [-1, 0, 1], ally: [1] }[mv.aim] || [];
+  const top = { arrows: c.arrows, front: [0], wide: [-1, 0, 1], diag: [-1, 1], pick: [1], all: [-2, -1, 0, 1, 2], random3: [-2, 0, 1], scatter: [-2, -1, 0, 1, 2], maze: [-1, 1] }[mv.aim] || [], low = { self: [0], near: [-1, 0, 1], ally: [1] }[mv.aim] || [];
   const cell = (o, y, on, me) => `<rect x="${(o + 2) * 9 + 1}" y="${y}" width="8" height="8" class="${on ? 'on' : ''} ${me ? 'me' : ''}"/>`;
   return `<svg class="pat" viewBox="0 0 46 20" aria-hidden="true">${[-2, -1, 0, 1, 2].map(o => cell(o, 1, top.includes(o)) + cell(o, 11, low.includes(o), o === 0)).join('')}</svg>`;
 }
-const moveFacts = mv => [mv.power ? `${mv.power} power` : 'No damage', AIM_TEXT[mv.aim], mv.kind === 'basic' ? null : `${mv.kind === 'special' ? Math.max(mv.cd, RULES.specialCd) : mv.cd}-turn cooldown`].filter(Boolean).join('. ') + '.';
+const moveFacts = mv => [mv.power ? `${mv.bites ? `${mv.bites} x ` : ''}${mv.power} power` : 'No damage', AIM_TEXT[mv.aim], mv.kind === 'basic' ? null : `${mv.kind === 'special' ? Math.max(mv.cd, RULES.specialCd) : mv.cd}-turn cooldown`].filter(Boolean).join('. ') + '.';
 const pips = (n, max) => `<span class="pips" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
 
 const WHEEL_KEY = '<p class="hint wheelkey"><span><i class="k-beat"></i>beats: 50% more damage, and 25% less the other way</span></p>';
@@ -216,7 +219,7 @@ function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, se
     const ground = Object.keys(t).filter(k => k !== 'left'), told = newsIn(s, news, p, l), hidden = dmg.filter(x => us.some(y => y.uid === x.uid));
     const threat = p !== top && s.intent && s.intent.kind === 'cols' && s.intent.lanes.includes(l);
     const say1 = [`${two() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}${Object.keys(x.fx).map(k => `, ${E.FX_TEXT[k][0]}`).join('')}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
-    const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${E.nameOf(x)}</span>${us.length > 1 ? `<span class="pfx" data-fxof="${x.uid}">${fxIcons(x, 3, 2)}</span>` : ''}</span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
+    const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${shortOf(x)}</span>${us.length > 1 ? `<span class="pfx" data-fxof="${x.uid}">${fxIcons(x, 3, 2)}</span>` : ''}</span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
     return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${us.length > 2 ? 'stack3' : ''} ${u ? `z-${d.weak}` : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''}"
       ${boss ? 'style="grid-column:span 3"' : ''} data-act="${act}" data-p="${p}" data-q="${boss ? 2 : l}" data-k="t-${p}-${l}" aria-label="${say1}">
       ${ground.length ? `<span class="terrain">${ground.map(k => icon({ fire: 'Fire', puddle: 'puddle', ice: 'ice', light: 'Light', dark: 'Dark', block: 'wall' }[k], { fire: t.fire?.hell ? 'c-hell' : 'c-Fire', puddle: 'c-Water', ice: 'c-ice', light: 'c-Light', dark: 'c-Dark', block: '' }[k])).join('')}</span>` : ''}
@@ -260,7 +263,8 @@ function planMove(uid, lane) {
   const own = E.get(G.state, me); if (own.lane !== lane && !E.canReach(G.state, own, lane)) return { err: own.fx.rooted ? `${E.nameOf(own)} is held and cannot change lanes this turn.` : G.state.tiles[side()][lane].block ? 'That lane is walled off this turn.' : `Labyrinth: ${E.nameOf(own)} can only move one lane this turn.` };
   if (lead) {
     if (u.broken) return { err: `${E.nameOf(u)} is broken. It can move to an open lane, but it cannot join.` };
-    if (lead.broken || lead.fx.stone) return { err: `${E.nameOf(lead)} cannot lead right now.` };
+    if (u.fx.sleep) return { err: `${E.nameOf(u)} ${isAre(u)} asleep. ${u.id === 'ravens' ? 'They' : 'It'} can move to an open lane, but not join.` };
+    if (lead.broken || lead.fx.stone || lead.fx.sleep) return { err: `${E.nameOf(lead)} cannot lead right now.` };
     if (me !== uid || standIn(lead.uid) !== lead.uid) return { err: 'A creature that just swapped in can join next turn.' };
     if (E.partners(m, u).length) return { err: `${E.nameOf(u)} is leading a joint attack. Split its partners off first.` };
     if (!E.maxPartners(lead)) return { err: `${E.nameOf(lead)} has 3 arrows, so it cannot lead a joint attack.` };
@@ -277,7 +281,7 @@ const legalOrders = () => { const m = fieldNow(), act = {}; for (const [uid, a] 
 // Plays the turn in secret with no luck, to show what the orders would do.
 function forecast() {
   const o = legalOrders(), out = {};
-  for (const [uid, a] of Object.entries(o.act)) if (E.moveOf(E.get(G.state, uid), a.kind).aim === 'random3') delete o.act[uid];
+  for (const [uid, a] of Object.entries(o.act)) if (['random3', 'scatter'].includes(E.moveOf(E.get(G.state, uid), a.kind).aim)) delete o.act[uid];
   const r = E.resolveTurn({ ...G.state, dry: true }, o); if (r.error) return out;
   for (const e of r.events) if (e.kind === 'hit') for (const d of e.dmg) { const c = (out[d.uid] ||= { amount: 0, mult: 1 }); c.amount += d.amount; c.mult = d.mult !== 1 ? d.mult : c.mult; c.spot ||= d.spot; c.broke ||= d.broke; const u = e.view.units.find(x => x.uid === d.uid); c.ko = u.hp <= 0; }
   return out;
@@ -288,7 +292,7 @@ const aimWord = { pick: 'Tap an enemy lane to aim.', ally: 'Tap the ally to help
 function planParts() {
   const s = G.state, p = side(), m = fieldNow(), us = E.active(m, p).sort((a, b) => a.lane - b.lane || (a.lead ? 1 : -1));
   if (!us.some(u => u.uid === G.sel)) G.sel = (us.find(E.canAct) || us[0]).uid;
-  const u = E.get(m, G.sel), d = CREATURES[u.id], a = G.draft.act[u.uid], mv = a && d[a.kind], lead = u.lead && E.get(m, u.lead), mates = E.partners(m, u);
+  const u = E.get(m, G.sel), d = { ...E.dataOf(u), skill: E.moveOf(u, 'skill') }, a = G.draft.act[u.uid], mv = a && d[a.kind], lead = u.lead && E.get(m, u.lead), mates = E.partners(m, u);
   const body = E.get(s, standIn(u.uid)), marks = {}, foe = 1 - p;
   for (const l of LANES) if (!E.inLane(m, p, l).length && E.canReach(s, body, l) && (l !== spot(body).lane)) marks[`${p}-${l}`] = { cls: 'canstep' };
   const doer = lead || u, act = lead ? { kind: 'basic' } : a, dm = act && E.moveOf(doer, act.kind);
@@ -296,7 +300,7 @@ function planParts() {
   // A trio may strike with a different type in each lane, so color each lane by the type it will use.
   const joint = E.partners(m, doer).length ? E.jointOf(m, doer).combo : null, typeAt = l => (joint && E.jointType(joint, E.inLane(m, foe, l)[0] && E.dataOf(E.inLane(m, foe, l)[0]).type)) || E.dataOf(doer).type;
   if (dm && E.canAct(doer)) {
-    lanes = dm.aim === 'random3' ? [] : dm.aim === 'maze' ? act.target || [] : dm.power || dm.aim === 'pick' ? E.aimLanes(doer, dm, act.target) : [];
+    lanes = ['random3', 'scatter'].includes(dm.aim) ? [] : dm.aim === 'maze' ? act.target || [] : dm.power || dm.aim === 'pick' ? E.aimLanes(doer, dm, act.target) : [];
     if (dm.aim === 'pick' || dm.aim === 'maze') for (const l of LANES) if (dm.aim === 'pick' || !E.inLane(m, foe, l).length) marks[`${foe}-${l}`] = { cls: 'pickable' };
     if (dm.aim === 'ally') for (const x of us) marks[`${p}-${x.lane}`] = { cls: act.target === x.uid ? 'aim aim-Sky' : 'pickable' };
     for (const l of lanes) marks[`${foe}-${l}`] = { cls: `aim aim-${typeAt(l)}`, badge: dm.aim === 'maze' ? 'Wall' : '' };
@@ -311,16 +315,16 @@ const waitWith = (m, lead, uid) => Math.max(...[lead, ...E.partners(m, lead), E.
 const comboWith = (m, lead, uid) => comboOf([lead, ...E.partners(m, lead).filter(p => p.uid !== uid), E.get(m, uid)].map(u => E.dataOf(u).type));
 function planPanel(x) {
   const { s, p, m, us, u, d, a, mv, lead, mates } = x, able = E.canAct(u), res = E.reserve(s, p)[0], body = x.body;
-  const doing = y => { const z = G.draft.act[y.uid]; return y.broken ? 'Broken' : y.fx.stone ? 'Stone' : y.lead ? `With ${E.nameOf(E.get(m, y.lead))}` : E.partners(m, y).length ? E.jointOf(m, y).combo?.name || 'Attacks alone' : z ? CREATURES[y.id][z.kind].name : 'No orders yet'; };
+  const doing = y => { const z = G.draft.act[y.uid]; return y.broken ? 'Broken' : y.fx.stone ? 'Stone' : y.fx.sleep ? 'Asleep' : y.lead ? `With ${shortOf(E.get(m, y.lead))}` : E.partners(m, y).length ? E.jointOf(m, y).combo?.name || 'Attacks alone' : z ? CREATURES[y.id][z.kind].name : 'No orders yet'; };
   const joinable = able && !mates.length && !lead && u.uid === body.uid ? us.filter(y => { if (y === u || y.lead || y.uid !== standIn(y.uid)) return false; const n = placed(); n[u.uid] = { lane: spot(E.get(s, y.uid)).lane, lead: y.uid }; return !E.placeError(s, p, n); }) : [];
   const note = k => { const e = E.readyError(m, u, k); return e; };
   let info;
   if (G.msg) info = `<p class="err" role="alert">${G.msg}</p>`;
-  else if (!able) info = u.broken ? `<p class="do">${E.nameOf(u)} is broken and cannot act this turn.</p><p>It can still move. Drag it to an open lane to get it out of danger.</p>` : `<p class="do">${E.nameOf(u)} is stone and cannot act or move this turn.</p>`;
+  else if (!able) info = u.broken ? `<p class="do">${E.nameOf(u)} ${isAre(u)} broken and cannot act this turn.</p><p>It can still move. Drag it to an open lane to get it out of danger.</p>` : u.fx.sleep ? `<p class="do">${E.nameOf(u)} ${isAre(u)} asleep and cannot act this turn, unless a hit wakes ${u.id === 'ravens' ? 'them' : 'it'} first.</p><p>You can still move ${u.id === 'ravens' ? 'them' : 'it'} to an open lane.</p>` : `<p class="do">${E.nameOf(u)} ${isAre(u)} stone and cannot act or move this turn.</p>`;
   else if (lead || mates.length) {
     const L = lead || u, j = E.jointOf(m, L);
     const foe = j.combo && E.victims(m, 1 - p, L.lane, E.aimLanes(L, E.moveOf(L, 'basic')))[0], used = j.combo && E.jointType(j.combo, foe && E.dataOf(foe.u).type);
-    info = !E.canAct(L) ? `<p class="do">${E.nameOf(L)} is leading but ${L.broken ? 'is broken' : 'is stone'}, so this group cannot attack.</p><p>Split ${E.nameOf(u)} off to act this turn.</p>` : j.combo ? `<p class="do">${j.combo.name}. ${typeTag(used)} attack</p>${j.wait ? `<p><b>${cap(waitWord(j.wait))}.</b> Until then it does damage only.</p>` : `<p>${comboText(j.combo)} Then the effect recharges for ${j.combo.trio ? RULES.trioCd : RULES.jointCd} turns.</p>`}<p class="hint">Uses ${E.nameOf(L)}'s arrows and ${E.statOf(L) === 'p' ? 'physical' : 'special'} attack. Enemy hits on this lane hit ${j.members.length > 2 ? 'all of them' : 'both'}.</p>` : '<p class="do">Its partner cannot act, so it attacks alone.</p>';
+    info = !E.canAct(L) ? `<p class="do">${E.nameOf(L)} is leading but ${L.broken ? 'is broken' : L.fx.sleep ? 'is asleep' : 'is stone'}, so this group cannot attack.</p><p>Split ${E.nameOf(u)} off to act this turn.</p>` : j.combo ? `<p class="do">${j.combo.name}. ${typeTag(used)} attack</p>${j.wait ? `<p><b>${cap(waitWord(j.wait))}.</b> Until then it does damage only.</p>` : `<p>${comboText(j.combo)} Then the effect recharges for ${(n => `${n} turn${n > 1 ? 's' : ''}`)(E.jointWait(j.members, j.combo))}.</p>`}<p class="hint">Uses ${E.nameOf(L)}'s arrows and ${E.statOf(L) === 'p' ? 'physical' : 'special'} attack. Enemy hits on this lane hit ${j.members.length > 2 ? 'all of them' : 'both'}.</p>` : '<p class="do">Its partner cannot act, so it attacks alone.</p>';
   } else if (mv) info = `<p class="do">${mv.name}. ${a.target == null && aimWord[mv.aim] || moveFacts(mv)}</p><p>${mv.text || `${E.statOf(u) === 'p' ? 'Physical' : 'Special'} ${d.type} attack.`}</p>`;
   else info = `<p class="do">Pick a move for ${E.nameOf(u)}, or drag it to another lane.</p>`;
   if (able && u.fx.stuck) info += '<p>Stuck: it cannot swap out or split from a partner this turn.</p>';
@@ -328,11 +332,11 @@ function planPanel(x) {
   info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li>${fxIcon(k)} <b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}.</p></div>`;
   const waiting = us.filter(y => E.canAct(y) && !y.lead && !legalOrders().act[y.uid]).length;
   return `<h2>Round ${s.round}. ${two() ? `${sideName(p)}'s turn` : 'Your turn'}</h2>
-    <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${E.nameOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
-    <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.power ? `${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
+    <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${shortOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
+    <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.src ? `From ${CREATURES[w.src].short || CREATURES[w.src].name}` : w.power ? `${w.bites ? `${w.bites} x ` : ''}${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
     ${middle(info)}
-    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split"><span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}"><span>Join ${E.nameOf(y)}<i class="${waitWith(m, y, u.uid) ? 'wait' : ''}">${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
-      ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}><span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${E.nameOf(res)}`}</span></button>` : ''}
+    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split"><span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}"><span>Join ${shortOf(y)}<i class="${waitWith(m, y, u.uid) ? 'wait' : ''}">${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
+      ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}><span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${shortOf(res)}`}</span></button>` : ''}
       <button type="button" class="main" data-act="lock" data-k="lock">${waiting && waiting < us.length ? `End turn<small>${waiting} without orders</small>` : 'End turn'}</button></div>`;
 }
 
@@ -603,7 +607,7 @@ function hideTip() { tipBox.hidden = true; tipFor = null; }
 function showTip(group, only, how) {
   const u = nowState().units.find(x => x.uid === group.dataset.fxof); if (!u) return;
   const keys = Object.keys(u.fx).filter(k => !only || k === only).sort((a, b) => bad(b) - bad(a)); if (!keys.length) return;
-  tipBox.innerHTML = `${only ? '' : `<h3>${E.nameOf(u)}</h3>`}${keys.map(k => { const n = u.fx[k].left; return `<div>${fxIcon(k)}<p><b>${E.FX_TEXT[k][0]}</b>${n < 90 ? ` <small>${n} turn${n > 1 ? 's' : ''} left</small>` : ''}<br>${E.FX_TEXT[k][1]}.</p></div>`; }).join('')}`;
+  tipBox.innerHTML = `${only ? '' : `<h3>${E.nameOf(u)}</h3>`}${keys.map(k => { const n = u.fx[k].left; return `<div>${fxIcon(k)}<p><b>${E.FX_TEXT[k][0]}${u.fx[k].n > 1 ? ` x${u.fx[k].n}` : ''}${k === 'shape' ? `: ${(CREATURES[u.fx[k].id] || BOSSES[u.fx[k].id]).name}` : ''}</b>${n < 90 ? ` <small>${n} turn${n > 1 ? 's' : ''} left</small>` : ''}<br>${E.FX_TEXT[k][1]}.</p></div>`; }).join('')}`;
   tipBox.hidden = false; tipFor = how; tipUid = u.uid;
   const a = (only ? group.querySelector(`[data-fx="${only}"]`) || group : group).getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight, over = a.top - h - 8;
   tipBox.style.left = `${Math.max(6, Math.min(innerWidth - w - 6, a.left + a.width / 2 - w / 2))}px`;
