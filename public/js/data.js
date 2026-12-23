@@ -1,164 +1,184 @@
 // All balance numbers live here. Change a value, reload, and play.
-export const ELEMENTS = ['Fire', 'Water', 'Earth', 'Sky', 'Light', 'Dark'];
-export const COST_CAP = 14;
+// Lanes are 0 to 4, left to right on screen for both sides, so your lane 2 faces their lane 2.
+
+// beats: does extra damage to that type and takes less from it. synergy: joint attacks with that type get stronger.
+export const TYPES = {
+  Water: { beats: 'Fire', synergy: 'Light' },
+  Fire: { beats: 'Dark', synergy: 'Sky' },
+  Dark: { beats: 'Light', synergy: 'Earth' },
+  Light: { beats: 'Sky', synergy: 'Water' },
+  Sky: { beats: 'Earth', synergy: 'Fire' },
+  Earth: { beats: 'Water', synergy: 'Dark' },
+};
+for (const [k, t] of Object.entries(TYPES)) { t.id = k; t.weakTo = Object.keys(TYPES).find(x => TYPES[x].beats === k); }
+export const TYPE_NAMES = Object.keys(TYPES);
+
+export const LANES = 5;
+export const FIELD = 3;        // creatures on the field per side
 export const TEAM_SIZE = 4;
 
 export const RULES = {
-  weak: 1.5, resist: 0.5,
-  burn: 20,            // damage per turn from the burn effect
-  fireSquare: 25,      // damage at end of turn on a burning square
-  puddleWater: 1.25,   // Water damage against a creature in a puddle
-  hoardStep: 0.10, hoardMax: 0.30,
-  gatekeeper: 0.10,    // share of max HP lost when switching past Cerberus
-  rebirth: 0.25,
-  treasureGuard: 0.75,
-  labyrinth: 0.85,
-  shock: 20,           // damage each time a shocked creature uses a move
-  frostbite: 15,       // damage per turn from frostbite
-  lightBoost: 1.25,    // Light moves when the user or target is in bright light; same for Dark moves in darkness
-  weaken: 0.8,         // Dark Aura
-  hydraStep: 0.10, hydraMax: 0.30,
-  storm: 25,           // Storm Herald
-  riddle: 30,
-  sameLane: 1.25, otherLane: 0.85,   // One Eye
-  unseen: 0.5,
-  sufferDamage: 40, sufferCost: 0.10,   // Suffer: flat damage, and the share of max HP it costs
+  scale: 0.5,                        // overall damage. Lower makes battles longer
+  weak: 1.5, resist: 0.75,
+  crit: 0.10, critMult: 1.5,
+  brokenMult: 1.3,
+  basic: { 1: 68, 2: 52, 3: 42 },    // basic attack power by number of arrows
+  full: 100,                          // special is ready at this charge
+  hitGain: 15, extraGain: 5, hurtGain: 12, secondStart: 25,
+  specialCd: 3,
+  swapCd: 6,
+  duskRound: 20, dusk: 0.10,          // in duels, damage grows by this much each round after round 20
+
+  // joint attacks
+  joint: 1.1, partner: 0.8, synergy: 1.25, firestormSplash: 0.3, tideHeal: 0.35, graveBreak: 1,
+  // ground
+  fire: 20, ice: 12, iceGain: 0.5, puddle: 1.25, glow: 1.25,
+  // effects
+  burn: 14, shock: 15, defDown: 0.8, weaken: 0.8, blind: 0.8, guard: 1.4, snow: 0.7, aloft: 0.7,
+  // abilities
+  hoardStep: 0.10, hoardMax: 3, gatekeeper: 0.08, rebirth: 0.25, treasureGuard: 0.8, hydraStep: 0.10,
+  storm: 20, riddle: 20, straight: 1.25, slant: 0.85, unseen: 0.5,
 };
 
-const el = (Fire, Water, Earth, Sky, Light, Dark) => ({ Fire, Water, Earth, Sky, Light, Dark });
+const L = -1, F = 0, R = 1;
+// aim: arrows = the creature's own arrows, front = straight ahead, wide = 3 lanes ahead, diag = both diagonals,
+//      pick = any one enemy lane, all = every enemy lane, random3 = 3 random enemy lanes,
+//      self, near = itself and allies beside it, ally = one ally or itself, maze = 2 open enemy lanes
+// inflict: effects on creatures hit, [name, turns]. ground: [kind, turns] left on the lanes hit.
+const mv = (name, power, aim, cd, text, extra = {}) => ({ name, power, aim, cd, text, hits: 1, ...extra });
+const c = (name, type, arrows, weak, brk, [hp, pa, sa, pd, sd], ability, basic, skill, special) => ({ name, type, arrows, weak, brk, hp, pa, sa, pd, sd, ability: { name: ability[0], text: ability[1] }, basic, skill, special });
 
-// moves: everything the creature can equip, 4 or more. Creatures can have different amounts. The first four are the starting set.
 export const CREATURES = {
-  dragon: { name: 'Dragon', cost: 5, hp: 360, def: 120, spd: 85, el: el(130, 40, 80, 105, 40, 85), resist: 'Fire', weak: 'Earth',
-    ability: { name: 'Hoard', text: 'Gains 10% damage each turn it stays on the same square, up to 30%. Moving loses the bonus.' },
-    moves: ['fireBreath', 'fireBall', 'reverseScale', 'wingGust', 'ascend', 'tailSwipe', 'windScythe'] },
-  kraken: { name: 'Kraken', cost: 4, hp: 390, def: 110, spd: 50, el: el(20, 130, 70, 50, 25, 105), resist: 'Water', weak: 'Sky',
-    ability: { name: 'Drag Under', text: 'Hitting a back-row enemy pulls it to the front if the square ahead of it is open.' },
-    moves: ['tentacleLash', 'submerge', 'inkShot', 'camouflage', 'downpour', 'abyss', 'waterGun'] },
-  cerberus: { name: 'Cerberus', cost: 4, hp: 330, def: 105, spd: 95, el: el(95, 30, 85, 30, 20, 125), resist: 'Dark', weak: 'Light',
-    ability: { name: 'Gatekeeper', text: 'An enemy in its lane loses 10% of its max HP when it switches out. This cannot knock it out.' },
-    moves: ['tripleBite', 'clampDown', 'chainStrike', 'pounce', 'hellFlame', 'tailSwipe', 'sparkingEmbers'] },
-  phoenix: { name: 'Phoenix', cost: 4, hp: 270, def: 80, spd: 115, el: el(125, 15, 40, 100, 115, 25), resist: 'Fire', weak: 'Water',
-    ability: { name: 'Rebirth', text: 'The first time it is knocked out, it returns at once with 25% HP and no lingering effects.' },
-    moves: ['ascend', 'phoenixDive', 'windScythe', 'fieryFeathers', 'fireBreath', 'healingGlow', 'wingGust'] },
-  griffin: { name: 'Griffin', cost: 3, hp: 290, def: 95, spd: 115, el: el(40, 35, 75, 115, 80, 25), resist: 'Sky', weak: 'Fire',
-    ability: { name: 'Treasure Guard', text: 'While it is in the front row, an ally directly behind it takes 25% less damage from moves.' },
-    moves: ['clawStrike', 'windScythe', 'screech', 'radiance', 'wingGust', 'clampDown', 'ascend'] },
-  minotaur: { name: 'Minotaur', cost: 3, hp: 340, def: 110, spd: 70, el: el(65, 25, 120, 20, 20, 75), resist: 'Dark', weak: 'Sky',
-    ability: { name: 'Labyrinth', text: 'The first enemy to step each turn loses 15% Speed this turn and next.' },
-    moves: ['maze', 'monstrousStrike', 'curse', 'hornStrike', 'abyss', 'chainStrike', 'confuse'] },
-  medusa: { name: 'Medusa', cost: 3, hp: 260, def: 85, spd: 90, el: el(35, 65, 115, 30, 30, 110), resist: 'Earth', weak: 'Light',
-    ability: { name: 'Petrifying Gaze', text: 'An enemy that ends two turns in a row in her lane cannot step next turn.' },
-    moves: ['petrify', 'tripleBite', 'clawStrike', 'confuse', 'tentacleLash', 'tailSwipe', 'monstrousStrike'] },
-  unicorn: { name: 'Unicorn', cost: 3, hp: 255, def: 80, spd: 110, el: el(30, 80, 65, 60, 125, 10), resist: 'Light', weak: 'Dark',
-    ability: { name: 'Purifying Horn', text: 'Removes one negative effect from an adjacent ally at the end of each turn.' },
-    moves: ['hornStrike', 'lightRay', 'healingGlow', 'charge', 'ascend', 'radiance', 'waterGun'] },
-  hydra: { name: 'Hydra', cost: 5, hp: 420, def: 110, spd: 65, el: el(30, 130, 80, 30, 20, 120), resist: 'Water', weak: 'Fire',
-    ability: { name: 'Two More Heads', text: 'Gains 10% damage for each quarter of its HP it has lost, up to 30%. HP lost to Fire does not count.' },
-    moves: ['steamLance', 'submerge', 'breachAttack', 'newHead', 'darkAura', 'waterGun', 'tripleBite'] },
-  thunderbird: { name: 'Thunderbird', cost: 4, hp: 285, def: 90, spd: 125, el: el(70, 80, 20, 130, 85, 35), resist: 'Sky', weak: 'Earth',
-    ability: { name: 'Storm Herald', text: 'Lightning strikes a random enemy square at the end of each turn. A creature there takes 25 damage.' },
-    moves: ['electroBlast', 'ascend', 'phoenixDive', 'electrify', 'wingGust', 'radiance', 'energyFeathers'] },
-  sphinx: { name: 'Sphinx', cost: 4, hp: 320, def: 110, spd: 75, el: el(60, 20, 105, 55, 125, 45), resist: 'Light', weak: 'Dark',
-    ability: { name: 'Riddle', text: 'An enemy that uses the same move twice in a row takes 30 damage.' },
-    moves: ['slam', 'rasEmpowerment', 'curse', 'harden', 'maze', 'confuse', 'tackle'] },
-  cyclops: { name: 'Cyclops', cost: 4, hp: 370, def: 110, spd: 55, el: el(110, 25, 120, 45, 20, 40), resist: 'Sky', weak: 'Dark',
-    ability: { name: 'One Eye', text: 'Deals 25% more damage to enemies in its own lane and 15% less to the others.' },
-    moves: ['chainStrike', 'sparkingEmbers', 'tackle', 'charge', 'monstrousStrike', 'slam', 'ignition'] },
-  yeti: { name: 'Yeti', cost: 3, hp: 330, def: 105, spd: 80, el: el(10, 115, 100, 70, 25, 35), resist: 'Earth', weak: 'Fire',
-    ability: { name: 'Rarely Seen', text: 'Takes half damage from moves on the first turn after it enters. Ice never harms it.' },
-    moves: ['iceShards', 'snowFall', 'snowShield', 'slam', 'camouflage', 'tackle', 'snowballFight'] },
-  golem: { name: 'Golem', cost: 3, hp: 345, def: 135, spd: 40, el: el(35, 15, 125, 15, 95, 35), resist: 'Earth', weak: 'Water',
-    ability: { name: 'Living Clay', text: 'Cannot be moved by enemies, and ignores the first negative effect each time it enters.' },
-    moves: ['multiply', 'rockThrow', 'harden', 'maze', 'healingGlow', 'slam', 'tackle'] },
-  kitsune: { name: 'Kitsune', cost: 3, hp: 245, def: 75, spd: 120, el: el(120, 20, 35, 50, 100, 75), resist: 'Light', weak: 'Water',
-    ability: { name: 'Foxfire', text: 'When its attack hits nobody, the squares it was aimed at burn until the end of next turn.' },
-    moves: ['fireTails', 'tailSwipe', 'lightRay', 'healingGlow', 'fireBreath', 'clawStrike', 'radiance'] },
-  siren: { name: 'Siren', cost: 3, hp: 250, def: 80, spd: 105, el: el(15, 110, 25, 75, 45, 115), resist: 'Water', weak: 'Earth',
-    ability: { name: 'Luring Song', text: 'At the end of each turn, pulls one enemy a lane closer to her if that square is open.' },
-    moves: ['charm', 'enhance', 'downpour', 'waterGun', 'submerge', 'steamLance', 'breachAttack'] },
+  dragon: c('Dragon', 'Fire', [L, F], 'right', 4, [335, 110, 118, 112, 97],
+    ['Hoard', 'Does 10% more damage for each turn in a row it stays in the same lane, up to 30%.'],
+    { name: 'Fire Breath' },
+    mv('Fire Ball', 48, 'wide', 3, 'The lanes hit burn for 2 turns.', { ground: ['fire', 2] }),
+    mv('Scorched Sky', 105, 'wide', 3, 'Burns every creature hit for 2 turns.', { inflict: [['burn', 2]] })),
+  kraken: c('Kraken', 'Water', [L, R], 'center', 4, [390, 125, 90, 115, 95],
+    ['Drag Under', 'Hitting an enemy from the side pulls it one lane toward Kraken, if that lane is open.'],
+    { name: 'Tentacle Lash', hits: 2 },
+    mv('Ink Shot', 50, 'arrows', 3, 'Blinds creatures hit for 2 turns.', { inflict: [['blind', 2]] }),
+    mv('Abyss', 150, 'pick', 3, 'Then drags the creature into the lane facing Kraken, if that lane is open.', { drag: true })),
+  cerberus: c('Cerberus', 'Dark', [L, F, R], 'center', 3, [355, 128, 80, 112, 92],
+    ['Gatekeeper', 'An enemy that leaves the lane facing Cerberus, by moving or swapping out, loses 8% of its max HP. This cannot knock it out.'],
+    { name: 'Triple Bite', hits: 3 },
+    mv('Clamp Down', 85, 'front', 2, 'The creature hit cannot move next turn.', { inflict: [['rooted', 1]] }),
+    mv('Hell Flame', 95, 'wide', 3, 'The lanes hit burn with hell fire for 3 turns. Water and ice cannot put it out.', { ground: ['fire', 3], hell: true })),
+  phoenix: c('Phoenix', 'Fire', [F], 'left', 2, [305, 75, 132, 85, 104],
+    ['Rebirth', 'The first time it is knocked out, it returns at once with 25% HP.'],
+    { name: 'Fiery Feathers', hits: 2 },
+    mv('Ascend', 0, 'self', 3, 'For 2 turns, takes 30% less damage and ignores ground effects. Charges its special by 25.', { self: [['aloft', 2]], gain: 25 }),
+    mv('Phoenix Dive', 150, 'pick', 3, 'The lane burns for 2 turns. 30% stronger while Ascended.', { ground: ['fire', 2], aloftMult: 1.3 })),
+  griffin: c('Griffin', 'Sky', [L, R], 'center', 3, [330, 130, 85, 100, 94],
+    ['Treasure Guard', 'Allies in the lanes beside Griffin take 20% less damage.'],
+    { name: 'Claw Strike', hits: 2 },
+    mv('Screech', 38, 'wide', 3, 'Creatures hit lose 20% of both defenses for 2 turns.', { inflict: [['defDown', 2]] }),
+    mv('Wind Scythe', 135, 'diag', 3, 'Cuts both diagonal lanes.')),
+  minotaur: c('Minotaur', 'Earth', [F], 'left', 4, [355, 126, 55, 112, 82],
+    ['Labyrinth', 'Enemies facing Minotaur, or one lane to either side of that, can only move one lane per turn.'],
+    { name: 'Horn Strike' },
+    mv('Maze', 0, 'maze', 3, 'Walls off 2 open enemy lanes next turn. Nothing can move into them. Charges its special by 25.', { gain: 25 }),
+    mv('Monstrous Strike', 110, 'wide', 3, 'Takes 1 extra from the break bar when it hits a weak spot.', { brk: 1 })),
+  medusa: c('Medusa', 'Dark', [F, R], 'right', 3, [262, 70, 112, 80, 94],
+    ['Petrifying Gaze', 'An enemy that ends its turn in the lane facing Medusa cannot move on its next turn.'],
+    { name: 'Viper Hiss' },
+    mv('Confuse', 42, 'wide', 3, 'Blinds creatures hit for 2 turns.', { inflict: [['blind', 2]] }),
+    mv('Petrify', 88, 'pick', 4, 'The creature hit turns to stone and cannot act next turn.', { inflict: [['stone', 1]] })),
+  unicorn: c('Unicorn', 'Light', [L, F], 'left', 2, [310, 75, 129, 88, 119],
+    ['Purifying Horn', 'At the end of your turn, removes one harmful effect from each ally beside it.'],
+    { name: 'Light Ray' },
+    mv('Healing Glow', 0, 'near', 3, 'Heals itself and allies in the lanes beside it by 20% of their max HP.', { heal: 0.20 }),
+    mv('Radiance', 92, 'wide', 3, "Blinds creatures hit for 2 turns. Unicorn's lane fills with bright light for 3 turns.", { inflict: [['blind', 2]], ownGround: ['light', 3] })),
+  hydra: c('Hydra', 'Water', [L, F, R], 'right', 5, [395, 90, 115, 104, 98],
+    ['Two More Heads', 'Does 10% more damage for each quarter of its HP it has lost, up to 30%.'],
+    { name: 'Water Gun' },
+    mv('New Head', 0, 'self', 4, 'Heals 15% of its max HP. Charges its special by 20.', { heal: 0.15, gain: 20 }),
+    mv('Breach Attack', 100, 'wide', 3, 'Leaves puddles on the lanes hit for 2 turns.', { ground: ['puddle', 2] })),
+  thunderbird: c('Thunderbird', 'Sky', [L, R], 'left', 3, [310, 85, 132, 88, 102],
+    ['Storm Herald', 'At the end of your turn, lightning strikes a random enemy lane for 20 damage.'],
+    { name: 'Electro Blast' },
+    mv('Electrify', 0, 'ally', 3, 'One ally, or itself, does 35% more damage for 2 turns and charges its special by 20.', { buff: ['might', 2, 0.35], allyGain: 20 }),
+    mv('Energy Feathers', 68, 'all', 3, 'Shocks creatures hit for 2 turns.', { inflict: [['shock', 2]] })),
+  sphinx: c('Sphinx', 'Light', [F, R], 'center', 4, [320, 80, 113, 102, 110],
+    ['Riddle', 'An enemy that attacks from the same lane two turns in a row takes 20 damage.'],
+    { name: 'Sun Glare' },
+    mv('Curse', 55, 'pick', 3, 'The creature hit cannot use its skill or special for 2 turns.', { inflict: [['curse', 2]] }),
+    mv("Ra's Empowerment", 105, 'wide', 3, "Sphinx's lane fills with bright light for 3 turns.", { ownGround: ['light', 3] })),
+  cyclops: c('Cyclops', 'Earth', [F], 'right', 4, [365, 128, 50, 118, 72],
+    ['One Eye', 'Does 25% more damage straight ahead and 15% less at an angle.'],
+    { name: 'Slam' },
+    mv('Tackle', 80, 'front', 2, 'The creature hit cannot move next turn.', { inflict: [['rooted', 1]] }),
+    mv('Charge', 165, 'front', 3, 'Takes 2 extra from the break bar when it hits a weak spot.', { brk: 2 })),
+  yeti: c('Yeti', 'Water', [L, F], 'center', 3, [370, 122, 100, 110, 102],
+    ['Rarely Seen', 'Takes half damage until the end of the first enemy turn after it enters the field. Ice never harms it.'],
+    { name: 'Ice Shards' },
+    mv('Snow Shield', 0, 'near', 3, 'Yeti and allies in the lanes beside it take 30% less damage until your next turn ends.', { buff: ['snow', 1] }),
+    mv('Snow Fall', 95, 'wide', 3, 'The lanes hit ice over for 3 turns.', { ground: ['ice', 3] })),
+  golem: c('Golem', 'Earth', [F, R], 'left', 5, [350, 118, 60, 140, 85],
+    ['Living Clay', 'Enemies cannot pull it to another lane, and it ignores the first harmful effect each time it enters.'],
+    { name: 'Rock Throw' },
+    mv('Harden', 0, 'self', 3, 'Both defenses rise 40% until your next turn ends. Charges its special by 25.', { self: [['guard', 1]], gain: 25 }),
+    mv('Multiply', 0, 'self', 4, 'Splits into two bodies for 2 turns. Attacks strike a second time for half damage, and Golem takes 30% less damage.', { self: [['twin', 2]] })),
+  kitsune: c('Kitsune', 'Fire', [L, F, R], 'right', 3, [300, 90, 136, 86, 108],
+    ['Foxfire', 'When its attack hits nobody, the lanes it aimed at burn for 2 turns.'],
+    { name: 'Fire Tails', hits: 3 },
+    mv('Sparking Embers', 55, 'random3', 2, 'Burns creatures hit for 2 turns.', { inflict: [['burn', 2]] }),
+    mv('Ignition', 60, 'all', 3, 'Sets 3 random enemy lanes on fire for 2 turns.', { igniteRandom: 3 })),
+  siren: c('Siren', 'Dark', [L, R], 'center', 3, [315, 55, 138, 90, 116],
+    ['Luring Song', 'After your side moves, the closest enemy that is not facing Siren is pulled one lane toward her, if that lane is open.'],
+    { name: 'Shrill Note' },
+    mv('Enhance', 0, 'near', 3, 'Siren and allies in the lanes beside her do 25% more damage for 2 turns.', { buff: ['might', 2, 0.25] }),
+    mv('Charm', 95, 'wide', 3, 'For 2 turns, creatures hit do 20% less damage and cannot hurt Siren at all. Her lane fills with darkness for 3 turns.', { inflict: [['charm', 2]], ownGround: ['dark', 3] })),
 };
 
-// pattern: which squares the move covers (see patternOptions in engine.js)
-// melee: hits the front row, or the back row if the front is empty
-// first: resolves before steps and all other moves
-const m = (name, element, power, pattern, cd, text, extra = {}) => ({ name, element, power, pattern, cd, text, hits: 1, ...extra });
-export const MOVES = {
-  fireBreath: m('Fire Breath', 'Fire', 60, 'lane', 0, 'A spray of fire down one lane.'),
-  fireBall: m('Fire Ball', 'Fire', 45, 'block', 3, 'All 4 squares burn for 2 turns.', { ignite: 2 }),
-  ascend: m('Ascend', 'Sky', 0, 'self', 3, 'Goes first. For 3 turns, ignores burning squares, puddles and blocked squares.', { first: true }),
-  tailSwipe: m('Tail Swipe', 'Earth', 55, 'row', 1, 'Sweeps the whole front row.', { melee: true }),
-  reverseScale: m('Reverse Scale', 'Earth', 0, 'self', 3, 'Goes first. +40% Defense and cannot be moved by enemies, this turn and next.', { first: true }),
-  wingGust: m('Wing Gust', 'Sky', 0, 'allies', 3, 'Both your active creatures gain 25% Speed for 3 turns, counting this one.'),
-  tentacleLash: m('Tentacle Lash', 'Water', 25, 'three', 0, 'Aim 3 hits separately, or stack them on one square.'),
-  submerge: m('Submerge', 'Water', 0, 'self', 3, 'Goes first. Avoids all enemy moves this turn. -30% Speed next turn.', { first: true }),
-  downpour: m('Downpour', 'Water', 0, 'rain', 2, 'Puddles on 2 random squares of each side for 3 turns. Puts out normal fire.'),
-  abyss: m('Abyss', 'Dark', 50, 'single', 2, 'If it hits, moves that creature to an open square you choose.', { reposition: true }),
-  inkShot: m('Ink Shot', 'Dark', 45, 'lane', 3, 'Blinds creatures hit.', { blind: true }),
-  camouflage: m('Camouflage', 'Earth', 0, 'copy', 3, "Goes first. Copies another active creature's resistance and weakness for 3 turns.", { first: true }),
-  tripleBite: m('Triple Bite', 'Earth', 30, 'single', 0, 'Three bites on the same square.', { melee: true, hits: 3 }),
-  chainStrike: m('Chain Strike', 'Dark', 60, 'row', 2, 'Lashes the front or back row.'),
-  clampDown: m('Clamp Down', 'Dark', 70, 'single', 2, 'If it hits, that creature cannot step next turn. It can still switch.', { melee: true, clamp: true }),
-  hellFlame: m('Hell Flame', 'Dark', 60, 'pair', 2, 'Both squares burn with hell fire for 3 turns. Water cannot put it out.', { melee: true, ignite: 3, hell: true }),
-  pounce: m('Pounce', 'Earth', 45, 'block', 2, 'Leaps and slams a 2x2 area.'),
-  sparkingEmbers: m('Sparking Embers', 'Fire', 60, 'random3', 2, 'Strikes 3 random squares. Creatures hit are burned for 2 turns.', { burn: 2 }),
-  fieryFeathers: m('Fiery Feathers', 'Fire', 25, 'full', 3, 'Creatures hit lose 15% Speed and are burned for 2 turns.', { burn: 2, singe: true }),
-  healingGlow: m('Healing Glow', 'Light', 0, 'heal', 3, 'Heals itself and an adjacent ally. Stronger with a higher Light stat.', { heal: 60 }),
-  phoenixDive: m('Phoenix Dive', 'Fire', 60, 'lane', 2, 'Both squares burn for 2 turns. 85 power while Ascended, which ends Ascend.', { ignite: 2, ascendPower: 85 }),
-  clawStrike: m('Claw Strike', 'Earth', 30, 'pair', 0, 'Two hits on both squares.', { melee: true, hits: 2 }),
-  screech: m('Screech', 'Sky', 40, 'row', 2, 'Creatures hit lose 20% Defense for 2 turns.', { screech: true }),
-  radiance: m('Radiance', 'Light', 40, 'row', 3, 'Blinds creatures hit. The user stands in bright light for 3 turns.', { blind: true, glow: true }),
-  maze: m('Maze', 'Earth', 0, 'maze', 3, 'Blocks any 2 enemy squares next turn. A square stays open if a creature is on it when Maze lands.'),
-  confuse: m('Confuse', 'Dark', 30, 'block', 3, 'Blinds creatures hit.', { blind: true }),
-  curse: m('Curse', 'Dark', 0, 'enemy', 3, 'The target cannot use its last move for 2 turns. Fails if it has not used one.'),
-  hornStrike: m('Horn Strike', 'Earth', 90, 'single', 0, 'One heavy blow.', { melee: true }),
-  petrify: m('Petrify', 'Earth', 0, 'enemy', 2, 'The target loses 40% Speed for 2 turns.'),
-  charge: m('Charge', 'Earth', 70, 'lane', 1, 'Runs through both squares of a lane.'),
-  lightRay: m('Light Ray', 'Light', 55, 'row', 1, 'Leaves bright light on the row for 3 turns.', { lights: true }),
-  windScythe: m('Wind Scythe', 'Sky', 70, 'diag', 1, 'Two diagonal squares, one in each row.'),
-  waterGun: m('Water Gun', 'Water', 60, 'lane', 0, 'A jet of water down one lane.'),
-  monstrousStrike: m('Monstrous Strike', 'Earth', 45, 'tee', 2, 'Hits the whole front row and the back middle square.'),
-  steamLance: m('Steam Lance', 'Water', 30, 'single', 1, 'Three blasts of steam on one square.', { hits: 3 }),
-  darkAura: m('Dark Aura', 'Dark', 0, 'foes', 3, 'Both enemies do 20% less damage for 2 turns. The user stands in darkness for 3 turns.'),
-  newHead: m('New Head', 'Light', 0, 'self', 3, 'Heals 12% of max HP.', { healShare: 0.12 }),
-  breachAttack: m('Breach Attack', 'Water', 60, 'pairAny', 2, '90 power the turn after Submerge. Hits Submerged creatures.', { deepPower: 90, breach: true }),
-  energyFeathers: m('Energy Feathers', 'Sky', 25, 'full', 3, 'Creatures hit lose 15% Speed and are shocked for 2 turns.', { singe: true, shock: true }),
-  electroBlast: m('Electro Blast', 'Sky', 80, 'lane', 1, 'A beam of electricity down one lane.'),
-  electrify: m('Electrify', 'Light', 0, 'near', 3, 'An adjacent ally does 35% more damage for 3 turns.', { might: 0.35 }),
-  slam: m('Slam', 'Earth', 38, 'row', 0, 'Shakes the whole front row.', { melee: true }),
-  tackle: m('Tackle', 'Earth', 50, 'pair', 2, 'Creatures hit cannot step next turn. They can still switch.', { melee: true, clamp: true }),
-  rasEmpowerment: m("Ra's Empowerment", 'Light', 90, 'row', 2, 'Charges this turn and fires next turn. Skips the charge if there is bright light on the field.', { charge: true }),
-  harden: m('Harden', 'Earth', 0, 'self', 3, 'Goes first. +40% Defense and cannot be moved by enemies, this turn and next.', { first: true }),
-  ignition: m('Ignition', 'Fire', 0, 'fire3', 3, 'Sets 3 random enemy squares on fire for 3 turns.'),
-  iceShards: m('Ice Shards', 'Water', 55, 'lane', 0, 'If it hits nobody, both squares ice over for 3 turns.', { iceOnMiss: true }),
-  snowFall: m('Snow Fall', 'Water', 0, 'snow', 3, 'Ices over the user\'s square and 3 random enemy squares for 3 turns.'),
-  snowballFight: m('Snowball Fight', 'Water', 20, 'three', 1, 'Aim 4 snowballs separately, or stack them.', { shots: 4 }),
-  snowShield: m('Snow Shield', 'Water', 0, 'self', 3, 'Goes first. Halves Fire damage taken for 3 turns. On ice, also adds 25% to Water and Earth damage dealt.', { first: true }),
-  multiply: m('Multiply', 'Earth', 0, 'self', 5, 'Splits into two bodies for the next 3 turns. Each takes half damage and does half damage, and you aim both.'),
-  rockThrow: m('Rock Throw', 'Earth', 70, 'single', 0, '50% more damage to Ascended creatures.', { antiAir: 1.5 }),
-  fireTails: m('Fire Tails', 'Fire', 23, 'pair', 0, 'Three swipes on both squares.', { melee: true, hits: 3 }),
-  charm: m('Charm', 'Dark', 60, 'lane', 4, 'For 2 turns, creatures hit cannot hurt the user with attacks.', { charm: true }),
-  enhance: m('Enhance', 'Light', 0, 'heal', 3, 'The user and an adjacent ally do 25% more damage for 3 turns.', { might: 0.25 }),
+// Bosses fill the middle 3 lanes, act once per turn and show what they will do next.
+// kind: cols = w lanes side by side, picked in advance so you can dodge. pick = n creatures (low = lowest HP). all = every lane.
+// charge: spends one turn winding up. Breaking the boss cancels it.
+const b = (name, kind, power, extra = {}) => ({ name, kind, power, w: 1, n: 1, hits: 1, ...extra });
+export const BOSSES = {
+  fenrir: { name: 'Fenrir', type: 'Dark', weak: 'left', brk: 6, hp: 1050, pa: 125, sa: 90, pd: 105, sd: 95, about: 'The wolf the gods could not hold.',
+    p1: [b('Rending Bite', 'cols', 125, { hits: 2 }), b('Broken Chain', 'cols', 75, { w: 3 }), b('Hunt', 'pick', 95, { low: true })],
+    p2: [b('Rending Bite', 'cols', 145, { hits: 2 }), b('Howl', 'all', 55, { inflict: [['defDown', 2]] })],
+    ult: b('Swallow the Sun', 'cols', 170, { w: 3, charge: true, inflict: [['blind', 2]] }) },
+  leviathan: { name: 'Leviathan', type: 'Water', weak: 'center', brk: 7, hp: 1100, pa: 110, sa: 120, pd: 115, sd: 100, about: 'The sea serpent no hook can catch.',
+    p1: [b('Tidal Jet', 'cols', 95, { w: 2, ground: ['puddle', 3] }), b('Coil', 'pick', 90, { inflict: [['rooted', 1]] }), b('Undertow', 'all', 48)],
+    p2: [b('Tidal Jet', 'cols', 110, { w: 2, ground: ['puddle', 3] }), b('Cold Depths', 'cols', 80, { w: 3, ground: ['ice', 3] })],
+    ult: b('Great Flood', 'all', 125, { charge: true, ground: ['puddle', 3] }) },
+  behemoth: { name: 'Behemoth', type: 'Earth', weak: 'right', brk: 8, hp: 1200, pa: 130, sa: 60, pd: 130, sd: 85, about: 'Bones like bronze, and a tail like a cedar.',
+    p1: [b('Trample', 'cols', 140), b('Tusk Sweep', 'cols', 88, { w: 2 })],
+    p2: [b('Earthshake', 'all', 62), b('Trample', 'cols', 160, { inflict: [['rooted', 1]] })],
+    ult: b('Mountain Fall', 'cols', 185, { w: 3, charge: true }) },
+  typhon: { name: 'Typhon', type: 'Sky', weak: 'left', brk: 6, hp: 1050, pa: 115, sa: 128, pd: 95, sd: 105, about: 'Father of monsters, wrapped in storms.',
+    p1: [b('Cyclone', 'cols', 72, { w: 3 }), b('Lightning', 'pick', 62, { n: 2, inflict: [['shock', 2]] })],
+    p2: [b('Hundred Heads', 'pick', 62, { n: 3, inflict: [['burn', 2]] }), b('Gale', 'all', 58)],
+    ult: b('Storm of Etna', 'all', 125, { charge: true, inflict: [['shock', 2]] }) },
+  quetzalcoatl: { name: 'Quetzalcoatl', type: 'Light', weak: 'center', brk: 5, hp: 980, pa: 95, sa: 130, pd: 95, sd: 115, about: 'The feathered serpent of dawn and wind.',
+    p1: [b('Dawnlight', 'cols', 92, { w: 2, inflict: [['blind', 2]] }), b('Feather Rain', 'pick', 60, { n: 3 })],
+    p2: [b('Morning Star', 'pick', 120, { low: true }), b('Dawnlight', 'cols', 82, { w: 3, inflict: [['blind', 2]] })],
+    ult: b('Fifth Sun', 'all', 130, { charge: true }) },
+  surtr: { name: 'Surtr', type: 'Fire', weak: 'right', brk: 7, hp: 1100, pa: 130, sa: 115, pd: 110, sd: 95, about: 'The fire giant who ends the world.',
+    p1: [b('Flaming Sword', 'cols', 92, { w: 2, ground: ['fire', 2] }), b('Cinder Fist', 'cols', 135)],
+    p2: [b('Embers of Muspelheim', 'all', 52, { inflict: [['burn', 2]] }), b('Flaming Sword', 'cols', 80, { w: 3, ground: ['fire', 2] })],
+    ult: b('Ragnarok', 'cols', 170, { w: 3, charge: true, ground: ['fire', 3], hell: true }) },
 };
-// Charges: how many times each move can be used in a match. Strong moves and healing get fewer.
-const CHARGES = {
-  12: 'fireBreath waterGun slam iceShards clawStrike fireTails tentacleLash',
-  10: 'tripleBite rockThrow hornStrike tailSwipe',
-  8: 'lightRay windScythe charge snowballFight steamLance',
-  6: 'electroBlast abyss chainStrike clampDown pounce sparkingEmbers screech monstrousStrike breachAttack tackle petrify',
-  5: 'hellFlame phoenixDive inkShot radiance confuse',
-  4: 'fireBall fieryFeathers energyFeathers rasEmpowerment ascend reverseScale harden wingGust submerge downpour maze darkAura ignition snowFall',
-  3: 'charm curse camouflage electrify enhance snowShield healingGlow newHead',
-  2: 'multiply',
-};
-for (const [n, ids] of Object.entries(CHARGES)) for (const id of ids.split(' ')) MOVES[id].charges = +n;
-// Not in any creature's list. It is all a creature can do once every equipped move is out of charges.
-MOVES.suffer = m('Suffer', null, RULES.sufferDamage, 'row', 0, `Always does ${RULES.sufferDamage} damage, whoever uses it and whoever it hits. Costs the user ${RULES.sufferCost * 100}% of its max HP.`, { flat: true });
-for (const [id, mv] of Object.entries(MOVES)) mv.id = id;
-for (const [id, c] of Object.entries(CREATURES)) c.id = id;
 
-export const PATTERN_TEXT = {
-  single: '1 square', lane: 'Lane, 2 squares', row: 'Row, 3 squares', pair: '2 side by side', block: '2x2 block', diag: '2 diagonal',
-  full: 'All 6 squares', tee: 'Front row + back middle', random3: '3 random squares', three: 'Aim each hit', pairAny: '2 side by side', foes: 'Both enemies', near: 'Adjacent ally', fire3: '3 random squares', snow: 'Own + 3 random', maze: '2 squares',
-  self: 'Self', allies: 'Your side', heal: 'Self and adjacent ally', copy: 'Any active creature', enemy: '1 enemy creature', rain: 'Both sides',
+for (const [id, x] of Object.entries(CREATURES)) {
+  x.id = id;
+  x.basic = { power: RULES.basic[x.arrows.length], aim: 'arrows', cd: 0, hits: 1, text: '', ...x.basic };
+  for (const k of ['basic', 'skill', 'special']) x[k].kind = k;
+  x.stat = x.pa >= x.sa ? 'p' : 's';   // attacks with whichever is higher
+}
+for (const [id, x] of Object.entries(BOSSES)) { x.id = id; x.boss = true; x.arrows = [0]; x.stat = x.pa >= x.sa ? 'p' : 's'; x.ability = { name: 'Titan', text: 'Fills the middle 3 lanes. Cannot be pulled, stopped from moving, charmed, cursed or turned to stone.' }; }
+
+export const AIM_TEXT = { arrows: 'Follows its arrows', front: 'Straight ahead', wide: '3 lanes ahead', diag: 'Both diagonals', pick: 'Any enemy lane', all: 'All enemy lanes', random3: '3 random lanes', self: 'Itself', near: 'Itself and allies beside it', ally: 'One ally or itself', maze: '2 open enemy lanes' };
+export const DIFFICULTY = {
+  easy: { name: 'Easy', noise: 60, waves: [0.6, 0.7, 0.75] },
+  normal: { name: 'Normal', noise: 14, waves: [0.75, 0.88, 1] },
+  hard: { name: 'Hard', noise: 0, waves: [0.9, 1.05, 1.25] },
 };
+export const SYNERGY = {
+  'Fire+Sky': { name: 'Firestorm', text: 'Burns the target, and 30% of the damage spreads to the lanes beside it.' },
+  'Light+Water': { name: 'Purifying Tide', text: 'Heals the attackers for 35% of the damage done.' },
+  'Dark+Earth': { name: 'Grave', text: 'Weakens the target for 2 turns and takes 1 extra from its break bar on a weak spot.' },
+};
+export const synergyOf = (a, b2) => SYNERGY[[a, b2].sort().join('+')] || null;

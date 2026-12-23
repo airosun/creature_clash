@@ -1,41 +1,27 @@
-// Balance check: node scripts/sim.js [matches]
-import { CREATURES, MOVES, COST_CAP } from '../public/js/data.js';
+// Plays CPU against CPU and prints win rates. Usage: npm run sim -- 2000
 import * as E from '../public/js/engine.js';
-import { botOrders, botReplacements } from '../public/js/bot.js';
+import { botOrders, randomTeam } from '../public/js/bot.js';
+import { CREATURES, DIFFICULTY } from '../public/js/data.js';
 
-const N = Number(process.argv[2]) || 2000;
-let seed = 7;
-const r = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
-const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const ids = Object.keys(CREATURES);
-function team() {
-  for (;;) {
-    const t = shuffle(ids).slice(0, 4);
-    if (t.reduce((s, i) => s + CREATURES[i].cost, 0) > COST_CAP) continue;
-    const spots = shuffle([0, 1, 2, 3, 4, 5]);
-    return t.map((id, i) => ({ id, moves: shuffle(CREATURES[id].moves).slice(0, 4), pos: i < 2 ? spots[i] : null }));
+const n = +process.argv[2] || 1000, mode = process.argv[3] || 'duel', level = process.argv[4] || 'normal';
+let k = 12345; const rand = () => (k = (k * 16807) % 2147483647) / 2147483647;
+const tally = {}, turns = []; let first = 0, stalls = 0, wins = 0, broke = 0, joint = 0, syn = 0, spec = 0, acts = 0, cleared = 0;
+for (let i = 0; i < n; i++) {
+  const teams = [randomTeam(rand), mode === 'duel' ? randomTeam(rand) : null];
+  let s = E.createBattle({ teams, seed: 1 + Math.floor(rand() * 1e9), mode, difficulty: level });
+  while (s.phase !== 'over' && s.turn < 300) {
+    const boss = E.active(s, s.active).some(u => E.dataOf(u).boss);
+    const r = E.resolveTurn(s, boss ? {} : botOrders(s, mode === 'duel' ? 'hard' : s.active ? level : 'hard', rand));
+    if (r.error) throw new Error(r.error + ' ' + JSON.stringify(s));
+    for (const e of r.events) { if (e.joint) { joint++; if (e.syn) syn++; } if (e.move) { acts++; if (e.move.endsWith('special')) spec++; } if (e.dmg.some(d => d.broke)) broke++; }
+    s = r.state;
   }
-}
-const win = {}, play = {}, uses = {}, hits = {};
-let turns = [], draws = 0, unfinished = 0;
-for (let n = 0; n < N; n++) {
-  const teams = [team(), team()];
-  let s = E.createBattle(teams, n);
-  while (s.phase !== 'over' && s.turn < 200) {
-    if (s.phase === 'replace') { s = E.resolveReplacements(s, [0, 1].map(p => botReplacements(s, p))).state; continue; }
-    const out = E.resolveTurn(s, [botOrders(s, 0, r), botOrders(s, 1, r)]);
-    for (const e of out.events) if (e.element && e.actor) { const nm = e.text.match(/uses (.+?)\./)[1]; uses[nm] = (uses[nm] || 0) + 1; if (e.kind === 'hit') hits[nm] = (hits[nm] || 0) + 1; }
-    s = out.state;
-  }
-  if (s.phase !== 'over') { unfinished++; continue; }
-  turns.push(s.turn);
-  if (s.winner === 'draw') { draws++; continue; }
-  teams.forEach((t, p) => t.forEach(c => { play[c.id] = (play[c.id] || 0) + 1; if (s.winner === p) win[c.id] = (win[c.id] || 0) + 1; }));
+  if (s.phase !== 'over') { stalls++; console.log('Unfinished:', s.units.filter(u => !u.ko).map(u => `${u.owner}:${u.id} ${u.hp} lane ${u.lane}`).join(', ')); continue; }
+  turns.push(s.round); if (s.winner === s.first) first++; if (s.winner === 0) wins++; cleared += s.wave;
+  teams.forEach((t, p) => t && t.forEach(x => { const r = (tally[x.id] ||= [0, 0]); r[0]++; if (s.winner === p) r[1]++; }));
 }
 turns.sort((a, b) => a - b);
-console.log(`${N} matches. Typical length ${turns[turns.length >> 1]} turns (10%: ${turns[turns.length * .1 | 0]}, 90%: ${turns[turns.length * .9 | 0]}). Draws ${draws}, unfinished ${unfinished}.`);
-console.log('\nWin rate by creature');
-ids.map(i => [i, win[i] / play[i], play[i]]).sort((a, b) => b[1] - a[1]).forEach(([i, w, c]) => console.log(`  ${CREATURES[i].name.padEnd(10)} ${(w * 100).toFixed(1)}%  cost ${CREATURES[i].cost}  (${c} picks)`));
-const used = Object.values(uses).reduce((a, b) => a + b, 0), hit = Object.values(hits).reduce((a, b) => a + b, 0);
-console.log(`\nAttacks that hit at least one creature: ${(hit / used * 100).toFixed(0)}%`);
-Object.values(MOVES).filter(m => m.power).sort((a, b) => (hits[b.name] || 0) / uses[b.name] - (hits[a.name] || 0) / uses[a.name]).forEach(m => console.log(`  ${m.name.padEnd(17)} ${((hits[m.name] || 0) / uses[m.name] * 100).toFixed(0)}%`));
+console.log(`${n} ${mode} battles, ${stalls} unfinished. Rounds: median ${turns[turns.length >> 1]}, longest ${turns.at(-1)}.`);
+if (mode === 'duel') console.log(`Side that goes first wins ${(first / turns.length * 100).toFixed(1)}%.`); else console.log(`Player side wins ${(wins / turns.length * 100).toFixed(1)}% on ${DIFFICULTY[level].name}, reaching wave ${(cleared / turns.length).toFixed(1)}.`);
+console.log(`Per battle: ${(broke / n).toFixed(1)} breaks, ${(joint / n).toFixed(1)} joint attacks (${(syn / n).toFixed(1)} synergy), ${(spec / n).toFixed(1)} specials, ${(acts / n).toFixed(1)} solo moves.`);
+for (const [id, [g, w]] of Object.entries(tally).sort((a, b) => b[1][1] / b[1][0] - a[1][1] / a[1][0])) console.log(`${CREATURES[id].name.padEnd(12)} ${(w / g * 100).toFixed(1)}%  (${g})`);

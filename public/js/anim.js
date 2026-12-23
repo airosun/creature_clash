@@ -1,6 +1,5 @@
 // Battle animations. Each one plays over the board as it was BEFORE the event;
 // the screen then redraws with the result. Nothing here changes the game.
-import { MOVES, CREATURES } from './data.js';
 import { icon as raw } from './icons.js';
 
 const COLOR = { Fire: '#e2592c', Water: '#2b86c9', Earth: '#8a662b', Sky: '#2a969e', Light: '#e2ac2b', Dark: '#5b3a8c' };
@@ -25,8 +24,6 @@ const SHAPE = {
   shield: c => `<svg viewBox="0 0 100 100"><path fill="${c}55" stroke="${c}" stroke-width="7" d="M50 5L90 18V50C90 74 70 90 50 96 30 90 10 74 10 50V18Z"/></svg>`,
 };
 
-// Height of the name plate. Matches .plate in style.css.
-const plateOf = h => (h < 66 ? 16 : 32);
 
 export function makeStage(board, { speed = 1, alive = () => true } = {}) {
   const layer = document.createElement('div');
@@ -34,11 +31,16 @@ export function makeStage(board, { speed = 1, alive = () => true } = {}) {
   board.append(layer);
   const base = board.getBoundingClientRect();   // size only; positions are measured fresh each time
   const D = ms => ms / speed;
-  const tile = (p, q) => board.querySelector(`.sq[data-p="${p}"][data-q="${q}"]`);
-  // The middle of a square, measured against the board right now, so scrolling or resizing cannot throw it off.
-  const box = (p, q) => { const b = layer.getBoundingClientRect(), r = tile(p, q).getBoundingClientRect(); return { x: r.left - b.left + r.width / 2, y: r.top - b.top + r.height / 2, w: r.width, h: r.height }; };
-  // Where a creature's figure sits on that square: above the name plate. Everything aims here.
-  const at = (p, q) => { const c = box(p, q); return { ...c, y: c.y - plateOf(c.h) / 2, h: c.h - plateOf(c.h) }; };
+  // A boss is one wide tile, so any of its lanes finds it.
+  const tile = (p, q) => board.querySelector(`.sq[data-p="${p}"][data-q="${q}"]`) || board.querySelector(`.sq.boss[data-p="${p}"]`);
+  // The middle of a lane, measured against the board right now, so scrolling or resizing cannot throw it off.
+  const box = (p, q) => { const el = tile(p, q), b = layer.getBoundingClientRect(), r = el.getBoundingClientRect(); return { x: r.left - b.left + r.width / 2, y: r.top - b.top + r.height / 2, w: r.width, h: r.height }; };
+  // Where a creature's figure sits in that lane: clear of the name plate. Everything aims here.
+  const at = (p, q) => {
+    const c = box(p, q), el = tile(p, q), pl = el.querySelector('.plate')?.offsetHeight || 0, top = el.classList.contains('top');
+    const wide = el.classList.contains('boss');
+    return { ...c, x: wide ? c.x + (q - 2) * c.w / 3 : c.x, w: wide ? c.w / 3 : c.w, y: c.y + (top ? pl : -pl) / 2, h: Math.min(c.h - pl, (wide ? c.w / 3 : c.w) * 1.15) };
+  };
   const mid = (p, qs) => { const c = qs.map(q => at(p, q)); return { x: c.reduce((a, b) => a + b.x, 0) / c.length, y: c.reduce((a, b) => a + b.y, 0) / c.length, w: c[0].w, h: c[0].h }; };
   const run = (el, frames, ms, opt = {}) => (alive() ? el.animate(frames, { duration: D(ms), fill: 'both', easing: 'ease-out', ...opt, delay: D(opt.delay || 0) }).finished.catch(() => {}) : Promise.resolve());
   const wait = ms => new Promise(r => setTimeout(r, D(ms)));
@@ -53,7 +55,7 @@ export function makeStage(board, { speed = 1, alive = () => true } = {}) {
     const t = tile(p, q), c = at(p, q), fig = t.querySelector(':scope > .fig'), plate = t.querySelector('.plate'), b = box(p, q);
     const d = put('', b.x, b.y, b.w, b.h, 'token');
     for (const el of withPlate ? [fig, plate] : [fig]) if (el) { d.append(el.cloneNode(true)); el.style.visibility = 'hidden'; }
-    return Object.assign(d, { home: at(p, q), drop: () => { d.remove(); [fig, plate].forEach(e => e && (e.style.visibility = '')); } });
+    return Object.assign(d, { home: t.classList.contains('boss') ? { ...at(p, q), x: b.x } : at(p, q), drop: () => { d.remove(); [fig, plate].forEach(e => e && (e.style.visibility = '')); } });
   };
   const T = (x, y, rest = '') => ({ transform: `translate(${x}px, ${y}px) ${rest}` });
 
@@ -139,8 +141,8 @@ const bites = (S, foe, q, color, times, hold = 0) => async () => {
 // One entry per move. a = actor's {p, q, c}, foe = enemy side, t = target squares in order.
 const MOVE = {
   fireBreath: async (S, a, foe, t) => {
-    const far = S.at(foe, Math.max(...t)), near = S.at(foe, Math.min(...t)), jobs = [];
-    for (let i = 0; i < 16; i++) { const end = i % 2 ? far : near, j = (i * 7 % 5 - 2) / 2; jobs.push(S.shoot(a.c, { x: end.x + j * end.w * .32, y: end.y + (i % 3 - 1) * end.h * .22 }, icon('Fire'), a.c.h * .42, 460, { delay: i * 42, grow: 1.5 })); }
+    const jobs = [];
+    for (let i = 0; i < 9 * t.length; i++) { const end = S.at(foe, t[i % t.length]), j = (i * 7 % 5 - 2) / 2; jobs.push(S.shoot(a.c, { x: end.x + j * end.w * .3, y: end.y + (i % 3 - 1) * end.h * .2 }, icon('Fire'), a.c.h * .34, 440, { delay: i * 28, grow: 1.5 })); }
     await Promise.all(jobs);
   },
   fireBall: async (S, a, foe, t) => { const m = S.mid(foe, t); await S.shoot(a.c, m, icon('Fire'), a.c.h * .8, 560, { arc: a.c.h * .7, spin: 360, grow: 1.3 }); await Promise.all([S.burst(foe, t, COLOR.Fire, .95), S.fall(foe, t, icon('Fire'), a.c.h * .35, { each: 1 })]); },
@@ -148,7 +150,7 @@ const MOVE = {
   sparkingEmbers: async (S, a, foe, t) => { await Promise.all([S.burst(a.p, [a.q], COLOR.Fire, .7), S.pop(a.p, a.q, icon('Fire'), GROW, 320, .6)]); await S.fall(foe, t, icon('Fire'), a.c.h * .3, { each: 4, spread: .4, gap: 40 }); },
   fieryFeathers: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.ring(COLOR.Fire), GROW, 260); await S.fall(foe, t, SHAPE.feather(COLOR.Fire), a.c.h * .36, { each: 2, ms: 620, gap: 40, spin: 90 }); },
   tentacleLash: async (S, a, foe, t) => { for (const [i, q] of t.entries()) { const c = S.at(foe, q); S.wait(210).then(() => S.burst(foe, [q], COLOR.Water, .6)); await S.line([a.c, c], '#3d5f86', 15, { ms: 230, hold: 60, wobble: i % 2 ? .35 : -.35 }); } },
-  waterGun: async (S, a, foe, t) => { const near = S.at(foe, Math.min(...t)), far = S.at(foe, Math.max(...t)); const splash = S.wait(300).then(() => S.fall(foe, t, icon('Water'), a.c.h * .26, { each: 3, ms: 380 })); await S.line([a.c, near, far], COLOR.Water, 20, { ms: 380, hold: 240, edge: '#fff' }); await splash; },
+  waterGun: async (S, a, foe, t) => { const splash = S.wait(280).then(() => S.fall(foe, t, icon('Water'), a.c.h * .22, { each: 3, ms: 380 })); await Promise.all(t.map(q => S.line([a.c, S.at(foe, q)], COLOR.Water, 16, { ms: 340, hold: 240, edge: '#fff' }))); await splash; },
   inkShot: async (S, a, foe, t) => { await Promise.all(t.map((q, i) => S.shoot(a.c, S.at(foe, q), SHAPE.blob('#1d1733'), a.c.h * .4, 380, { delay: i * 90, spin: 200 }).then(() => S.pop(foe, q, SHAPE.blob('#1d1733'), [{ transform: 'scale(.3)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 1, offset: .4 }, { transform: 'scale(1.35)', opacity: 0 }], 560)))); },
   abyss: async (S, a, foe, t) => { await S.pop(foe, t[0], SHAPE.vortex(COLOR.Dark), [{ transform: 'scale(0) rotate(0)', opacity: 1 }, { transform: 'scale(1.2) rotate(420deg)', opacity: 1, offset: .7 }, { transform: 'scale(1.3) rotate(560deg)', opacity: 0 }], 900, 1); },
   chainStrike: async (S, a, foe, t) => { await Promise.all(t.map((q, i) => { S.wait(250 + i * 90).then(() => S.burst(foe, [q], COLOR.Dark, .7)); return S.line([a.c, S.at(foe, q)], '#c3ced3', 7, { ms: 250, hold: 200, delay: i * 90, dash: 'stroke-dasharray="11 13"', wobble: (i - 1) * .2 }); })); },
@@ -158,7 +160,7 @@ const MOVE = {
   radiance: async (S, a, foe, t) => { await S.pop(a.p, a.q, icon('Light'), [{ transform: 'scale(.3) rotate(0)', opacity: 0 }, { transform: 'scale(1.2) rotate(90deg)', opacity: 1 }], 330); await Promise.all(t.map(q => S.pop(foe, q, `<div class="flash"></div>`, [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1.6)', offset: .3 }, { opacity: 0, transform: 'scale(2)' }], 620))); },
   lightRay: async (S, a, foe, t) => { await Promise.all([...t].sort().map((q, i) => { S.wait(150 + i * 130).then(() => S.pop(foe, q, '<div class="flash"></div>', GROW, 300)); return S.line([a.c, S.at(foe, q)], '#ffe08a', 16, { ms: 170, hold: 130, delay: i * 130, edge: '#c98f10' }); })); },
   tailSwipe: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { const m = S.mid(foe, t), d = S.put(SHAPE.crescent(COLOR.Earth), m.x, m.y, m.w * 2.6, m.h * 1.2); S.burst(foe, [...t].sort(), COLOR.Earth, .6, 90); await S.run(d, [{ transform: 'translateX(-35%) rotate(-18deg)', opacity: 0 }, { transform: 'translateX(0)', opacity: 1, offset: .5 }, { transform: 'translateX(35%) rotate(18deg)', opacity: 0 }], 440, { easing: 'linear' }); d.remove(); }, { spin: 200 }),
-  tripleBite: (S, a, foe, t) => S.lunge([a.p, a.q], S.at(foe, t[0]), bites(S, foe, t[0], COLOR.Earth, 3)),
+  tripleBite: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), () => Promise.all(t.map(q => bites(S, foe, q, COLOR.Dark, 3)()))),
   clampDown: (S, a, foe, t) => S.lunge([a.p, a.q], S.at(foe, t[0]), bites(S, foe, t[0], COLOR.Dark, 1, 330)),
   clawStrike: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), slashes(S, foe, t, COLOR.Earth, 2)),
   hellFlame: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { await slashes(S, foe, t, '#8a1fa0', 1)(); await Promise.all(t.map(q => S.pop(foe, q, `<span class="c-hell">${icon('Fire')}</span>`, GROW, 420))); }),
@@ -183,7 +185,7 @@ const MOVE = {
     await S.run(tk, [{ transform: `translate(${dx}px, ${dy}px)`, opacity: 1 }, { transform: 'none', opacity: 1 }], 320, { easing: 'ease-in-out' }); tk.drop();
   },
   energyFeathers: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 280); await Promise.all([S.fall(foe, t, SHAPE.feather('#ffe25a'), a.c.h * .36, { each: 2, ms: 620, gap: 40, spin: 90 }), ...t.map((q, i) => S.pop(foe, q, SHAPE.bolt(), GROW, 260, .5, { delay: 420 + i * 60 }))]); },
-  electroBlast: async (S, a, foe, t) => { const near = S.at(foe, Math.min(...t)), far = S.at(foe, Math.max(...t)); await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 260, .7); t.forEach((q, i) => S.wait(170 + i * 90).then(() => S.pop(foe, q, SHAPE.bolt(), GROW, 380, .8))); await S.line([a.c, near, far], '#ffe25a', 13, { ms: 200, hold: 260, wobble: .06 }); },
+  electroBlast: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 260, .7); await Promise.all(t.map((q, i) => { S.wait(170 + i * 90).then(() => S.pop(foe, q, SHAPE.bolt(), GROW, 380, .8)); return S.line([a.c, S.at(foe, q)], '#ffe25a', 13, { ms: 200, hold: 260, wobble: .06, delay: i * 90 }); })); },
   slam: (S, a, foe, t) => S.leap([a.p, a.q], S.mid(foe, t), () => S.burst(foe, t, COLOR.Earth, .85)),
   tackle: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { await S.burst(foe, t, COLOR.Earth, .9); await Promise.all(t.map(q => S.pop(foe, q, SHAPE.ring(COLOR.Earth), [{ transform: 'scale(1.5)', opacity: 0 }, { transform: 'scale(.75)', opacity: 1, offset: .5 }, { transform: 'scale(.75)', opacity: 0 }], 420))); }),
   rasEmpowerment: async (S, a, foe, t, ev) => {
@@ -194,7 +196,7 @@ const MOVE = {
   },
   iceShards: async (S, a, foe, t) => { await Promise.all([0, 1, 2, 3, 4, 5].map(i => { const c = S.at(foe, t[i % t.length]); return S.shoot(a.c, { x: c.x + (i % 3 - 1) * c.w * .2, y: c.y }, SHAPE.shard(), a.c.h * .42, 340, { delay: i * 55, face: true }); })); await S.burst(foe, t, '#8fd0e8', .8); },
   snowballFight: async (S, a, foe, t) => { await Promise.all(t.map((q, i) => S.shoot(a.c, S.at(foe, q), SHAPE.snowball(), a.c.h * .34, 380, { arc: a.c.h * .5, delay: i * 170 }).then(() => S.burst(foe, [q], '#dff1f8', .7)))); },
-  rockThrow: async (S, a, foe, t) => { await S.shoot(a.c, S.at(foe, t[0]), `<span class="c-rock">${raw('rock', '')}</span>`, a.c.h * .6, 520, { arc: a.c.h * .8, spin: 400 }); await S.burst(foe, t, COLOR.Earth, 1.05); },
+  rockThrow: async (S, a, foe, t) => { await Promise.all(t.map((q, i) => S.shoot(a.c, S.at(foe, q), `<span class="c-rock">${raw('rock', '')}</span>`, a.c.h * .5, 520, { arc: a.c.h * .5, spin: 400, delay: i * 110 }).then(() => S.burst(foe, [q], COLOR.Earth, 1)))); },
   fireTails: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { t.forEach(q => S.pop(foe, q, icon('Fire'), GROW, 620)); await slashes(S, foe, t, COLOR.Fire, 3)(); }, { spin: 20 }),
   suffer: async (S, a, foe, t) => { const tk = S.lift(a.p, a.q); await S.run(tk, [0, -8, 8, -8, 8, 0].map(x => ({ transform: `translateX(${x}px)` })), 380); tk.drop(); const m = S.mid(foe, t); await Promise.all([0, 1].map(i => S.shoot(a.c, m, SHAPE.crescent('#7d8a90'), a.c.w * .5, 420, { delay: i * 130, grow: 4.5, face: true }))); await S.burst(foe, t, '#7d8a90', .8); },
   charm: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, i) => [0, 1, 2].map(k => { const c = S.at(foe, q); return S.shoot(a.c, { x: c.x + (k - 1) * c.w * .22, y: c.y }, SHAPE.heart(), a.c.h * .32, 620, { arc: a.c.h * (.2 + k * .15), delay: (i * 3 + k) * 70 }); }))); await Promise.all(t.map(q => S.pop(foe, q, SHAPE.heart(), GROW, 420, .8))); },
@@ -206,8 +208,8 @@ const MOVE = {
   harden: (S, a) => S.pop(a.p, a.q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .85, offset: .45 }, { transform: 'none', opacity: .85, offset: .75 }, { transform: 'scale(1.1)', opacity: 0 }], 780, 1.05),
   ignition: async (S, a, foe, t, ev) => { await S.pop(a.p, a.q, icon('Fire'), GROW, 320, .8); await Promise.all(uniq(ev.tiles).map((q, i) => S.shoot(a.c, S.at(foe, q), icon('Fire'), a.c.h * .4, 420, { arc: a.c.h * .5, delay: i * 120, grow: 1.6 }))); },
   snowFall: async (S, a, foe, t, ev) => { const flake = `<span class="c-ice">${raw('ice', '')}</span>`; await Promise.all([S.fall(a.p, [a.q], flake, a.c.h * .24, { each: 4, ms: 760, gap: 60, spin: 180 }), S.fall(foe, uniq(ev.tiles), flake, a.c.h * .24, { each: 4, ms: 760, gap: 40, spin: 180 })]); },
-  snowShield: async (S, a) => { S.fall(a.p, [a.q], `<span class="c-ice">${raw('ice', '')}</span>`, a.c.h * .2, { each: 4, ms: 620, gap: 50 }); await S.pop(a.p, a.q, SHAPE.shield('#4ba3c7'), [{ transform: 'scale(1.7)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .4 }, { transform: 'scale(1.05)', opacity: 1, offset: .75 }, { transform: 'scale(1.15)', opacity: 0 }], 800, 1); },
-  multiply: async (S, a, foe, t, ev) => { if (ev.kind === 'miss') return; const to = S.at(a.p, ev.tiles[1]), d = S.lift(a.p, a.q), b = S.box(a.p, a.q), e = S.put(d.innerHTML, b.x, b.y, b.w, b.h, 'token'); await Promise.all([S.run(d, [{ transform: 'none' }, { transform: 'scale(1.25, .9)', offset: .3 }, { transform: 'none' }], 620), S.run(e, [{ transform: 'none' }, { transform: 'scale(1.25, .9)', offset: .3 }, { transform: `translate(${to.x - d.home.x}px, ${to.y - d.home.y}px)` }], 620, { easing: 'ease-in-out' })]); d.drop(); },
+  snowShield: async (S, a, foe, t, ev) => { await Promise.all(ev.tiles.map(q => { S.fall(a.p, [q], `<span class="c-ice">${raw('ice', '')}</span>`, a.c.h * .2, { each: 4, ms: 620, gap: 50 }); return S.pop(a.p, q, SHAPE.shield('#4ba3c7'), [{ transform: 'scale(1.7)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .4 }, { transform: 'scale(1.05)', opacity: 1, offset: .75 }, { transform: 'scale(1.15)', opacity: 0 }], 800, 1); })); },
+  multiply: async (S, a) => { const d = S.lift(a.p, a.q), b = S.box(a.p, a.q), e = S.put(d.innerHTML, b.x, b.y, b.w, b.h, 'token'), k = b.w * .3; await Promise.all([S.run(d, [{ transform: 'none' }, { transform: 'scale(1.25, .9)', offset: .3 }, { transform: `translateX(${-k}px)`, offset: .7 }, { transform: 'none' }], 820), S.run(e, [{ transform: 'none' }, { transform: 'scale(1.25, .9)', offset: .3 }, { transform: `translateX(${k}px)`, offset: .7 }, { transform: 'none' }], 820)]); d.drop(); },
   ascend: async (S, a) => { const tk = S.lift(a.p, a.q), h = tk.home.h; S.pop(a.p, a.q, icon('Sky'), GROW, 620, 1); await S.run(tk, [{ transform: 'none' }, { transform: `translateY(${h * .08}px) scale(1.06, .9)`, offset: .25 }, { transform: `translateY(${-h * .35}px) scale(1.15)`, offset: .75 }, { transform: `translateY(${-h * .1}px)` }], 760); tk.drop(); },
   reverseScale: (S, a) => S.pop(a.p, a.q, SHAPE.shield(COLOR.Earth), [{ transform: 'scale(1.7)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .4 }, { transform: 'scale(1.05)', opacity: 1, offset: .75 }, { transform: 'scale(1.15)', opacity: 0 }], 800, 1),
   submerge: async (S, a) => { const tk = S.lift(a.p, a.q), h = tk.home.h; S.fall(a.p, [a.q], icon('Water'), h * .24, { each: 5, ms: 480, gap: 40 }); await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: `translateY(${h * .3}px) scale(.8, .5)`, opacity: .1 }], 640, { easing: 'ease-in' }); tk.drop(); },
@@ -218,64 +220,81 @@ const MOVE = {
   maze: async (S, a, foe, t, ev) => { await Promise.all(t.filter(q => ev.view.tiles[foe][q].block).map((q, i) => S.pop(foe, q, icon('wall'), [{ transform: 'translateY(60%) scale(1, .1)', opacity: 1 }, { transform: 'translateY(-6%) scale(1.05)', opacity: 1, offset: .8 }, { transform: 'none', opacity: 1 }], 520, .85, { delay: i * 140 }))); },
   petrify: async (S, a, foe, t, ev) => { const q = ev.tiles[0]; await S.shoot(a.c, S.at(ev.side, q), SHAPE.ring('#8b979d'), a.c.h * .4, 360, { grow: 1.6 }); await S.pop(ev.side, q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .9, offset: .5 }, { transform: 'none', opacity: .9, offset: .75 }, { transform: 'scale(1.1)', opacity: 0 }], 720, 1); },
   curse: async (S, a, foe, t, ev) => { const q = ev.tiles[0]; await S.shoot(a.c, S.at(ev.side, q), icon('Dark'), a.c.h * .4, 420, { spin: 180 }); await S.pop(ev.side, q, SHAPE.vortex(COLOR.Dark), [{ transform: 'scale(1.6) rotate(200deg)', opacity: 0 }, { transform: 'scale(.9) rotate(0)', opacity: .95, offset: .55 }, { transform: 'scale(.2)', opacity: 0 }], 640, 1); },
+  /* New for the lane game */
+  scorchedSky: async (S, a, foe, t) => { const tk = S.lift(a.p, a.q), h = tk.home.h; await S.run(tk, [{ transform: 'none' }, { transform: `translateY(${(a.up ? -1 : 1) * h * .3}px) scale(1.25)` }], 340); await S.fall(foe, t, icon('Fire'), h * .4, { each: 4, ms: 560, gap: 35 }); await S.burst(foe, t, COLOR.Fire, 1.1); await S.run(tk, [{ transform: `translateY(${(a.up ? -1 : 1) * h * .3}px) scale(1.25)` }, { transform: 'none' }], 260); tk.drop(); },
+  viperHiss: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, i) => [-.3, .3].map((w, k) => S.line([a.c, S.at(foe, q)], '#4c7a3a', 9, { ms: 240, hold: 80, wobble: w, delay: (i * 2 + k) * 90 })))); await Promise.all(t.map(q => bites(S, foe, q, COLOR.Dark, 1)())); },
+  shrillNote: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, i) => [0, 1, 2].map(k => { const c = S.at(foe, q); return S.shoot(a.c, { x: c.x + (k - 1) * c.w * .2, y: c.y }, `<span class="c-notes">${raw('notes', '')}</span>`, a.c.h * .3, 460, { delay: (i + k * 2) * 80, spin: 30 }); }))); await S.burst(foe, t, COLOR.Dark, .8); },
+  sunGlare: async (S, a, foe, t) => { S.pop(a.p, a.q, icon('Light'), GROW, 520, .8); await Promise.all(t.map((q, i) => { S.wait(260 + i * 110).then(() => S.pop(foe, q, '<div class="flash"></div>', GROW, 380, 1.1)); return S.line([a.c, S.at(foe, q)], '#fff2b8', 20, { ms: 190, hold: 200, delay: 120 + i * 110, edge: '#e2ac2b' }); })); },
 };
-export const hasAnimation = id => id in MOVE;
+// Which animation each creature's move uses.
+const USE = {
+  dragon: 'fireBreath fireBall scorchedSky', kraken: 'tentacleLash inkShot abyss', cerberus: 'tripleBite clampDown hellFlame', phoenix: 'fieryFeathers ascend phoenixDive',
+  griffin: 'clawStrike screech windScythe', minotaur: 'hornStrike maze monstrousStrike', medusa: 'viperHiss confuse petrify', unicorn: 'lightRay healingGlow radiance',
+  hydra: 'waterGun newHead breachAttack', thunderbird: 'electroBlast electrify energyFeathers', sphinx: 'sunGlare curse rasEmpowerment', cyclops: 'slam tackle charge',
+  yeti: 'iceShards snowShield snowFall', golem: 'rockThrow harden multiply', kitsune: 'fireTails sparkingEmbers ignition', siren: 'shrillNote enhance charm',
+};
+export const animationOf = move => { const [id, kind] = move.split('.'); return MOVE[USE[id]?.split(' ')[['basic', 'skill', 'special'].indexOf(kind)]]; };
+const glyph = { Water: 'Water', Fire: 'Fire', Earth: 'rock', Sky: 'bolt', Light: 'Light', Dark: 'Dark' };
+const typeIcon = t => (t === 'Earth' ? `<span class="c-rock">${raw('rock', '')}</span>` : t === 'Sky' ? SHAPE.bolt() : icon(glyph[t]));
 
 // Plays the animation for one event. prev = the board before it.
 export async function animateEvent(S, ev, prev) {
-  const now = ev.view, before = uid => prev.creatures.find(c => c.uid === uid);
-  if (ev.move && ev.actor) {
-    const c = before(ev.actor), foe = 1 - c.owner;
-    const q = ev.from ?? c.pos;
-    if (MOVE[ev.move]) await MOVE[ev.move](S, { p: c.owner, q, c: S.at(c.owner, q) }, foe, ev.kind === 'hit' || ev.side === foe ? (MOVES[ev.move].pattern === 'three' ? ev.tiles : uniq(ev.tiles)) : [], ev);
-    return;
-  }
-  if (ev.kind === 'shrink') {   // the closing lane crumbles, and anyone standing there hops inward
-    const jobs = now.creatures.map(async n => {
-      const o = before(n.uid);
-      if (n.pos == null || o.pos === n.pos) return;
-      const tk = S.lift(n.owner, o.pos, true), to = S.at(n.owner, n.pos);
-      await S.run(tk, [{ transform: 'none' }, { transform: `translate(${to.x - tk.home.x}px, ${to.y - tk.home.y}px)` }], 520, { easing: 'ease-in-out' });
+  const now = ev.view, before = uid => prev.units.find(c => c.uid === uid), lanes = uniq((ev.tiles || []).map(t => t.lane)), side = ev.tiles?.[0]?.side ?? ev.side;
+  const old = { ...ev, side, tiles: lanes };
+  if (ev.joint) {   // everyone in the lane strikes at once; a synergy attack swirls both types together first
+    const lead = before(ev.actor), p = lead.owner, foe = 1 - p, c = S.at(p, ev.from), types = ev.types;
+    if (ev.syn) await Promise.all(types.slice(0, 2).map((t, i) => S.pop(p, ev.from, typeIcon(t), [{ transform: `rotate(${i * 180}deg) translateX(90%) rotate(${-i * 180}deg) scale(.5)`, opacity: 0 }, { transform: `rotate(${i * 180 + 240}deg) translateX(60%) rotate(${-i * 180 - 240}deg) scale(.9)`, opacity: 1, offset: .6 }, { transform: 'scale(1.3)', opacity: 0 }], 620, .6)));
+    await S.lunge([p, ev.from], S.mid(foe, lanes), async () => {
+      await Promise.all(lanes.flatMap((q, i) => types.map((t, k) => S.shoot(c.y > S.at(foe, q).y ? { ...S.at(foe, q), y: S.at(foe, q).y + c.h } : { ...S.at(foe, q), y: S.at(foe, q).y - c.h }, S.at(foe, q), typeIcon(t), c.h * .45, 240, { delay: k * 110 + i * 60, grow: 1.5 }))));
+      await S.burst(foe, lanes, COLOR[types[0]], ev.syn ? 1.35 : 1); if (types[1]) await S.burst(foe, lanes, COLOR[types[1]], ev.syn ? 1.1 : .8);
     });
-    [0, 1].forEach(p => [now.closed, now.closed + 3].forEach((q, i) => jobs.push(S.wait(260 + i * 130).then(() => S.run(S.tile(p, q), [{ transform: 'none', opacity: 1 }, { transform: 'rotate(4deg) scale(.96)', opacity: 1, offset: .3 }, { transform: 'translateY(26%) rotate(-14deg) scale(.5)', opacity: 0 }], 620, { easing: 'ease-in' })))));
-    await Promise.all(jobs);
     return;
   }
-  if (ev.kind === 'switch') {
-    const [q] = ev.tiles, out = prev.creatures.find(c => c.owner === ev.side && c.pos === q && !c.ko), inn = now.creatures.find(c => c.owner === ev.side && c.pos === q);
-    const c = S.at(ev.side, q), dir = c.y > S.at(1 - ev.side, q).y ? 1 : -1, off = `translateY(${dir * c.h * .45}px)`;
-    if (out) { const tk = S.lift(ev.side, q, true); await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: `${off} scale(.6)`, opacity: 0 }], 380, { easing: 'ease-in' }); }
-    const b = S.box(ev.side, q), d = S.put(icon(inn.id, 'fig'), b.x, b.y, b.w, b.h, 'token');
-    await S.run(d, [{ transform: `${off} scale(.6)`, opacity: 0 }, { transform: 'translateY(-6%) scale(1.06)', opacity: 1, offset: .8 }, { transform: 'none', opacity: 1 }], 460);
+  if (ev.move && ev.actor) {
+    const c = before(ev.actor), foe = 1 - c.owner, at = S.at(c.owner, ev.from);
+    if (ev.move === 'boss') {
+      const tk = S.lift(c.owner, 2), dir = at.y < S.at(foe, lanes[0]).y ? 1 : -1;
+      await S.run(tk, [{ transform: 'none' }, { transform: `translateY(${-dir * 8}px) scale(.96)`, offset: .4 }, { transform: `translateY(${dir * 16}px) scale(1.1)` }], 420);
+      await Promise.all(lanes.map((q, i) => S.shoot(at, S.at(foe, q), typeIcon(ev.type), at.h * .5, 360, { delay: i * 60, grow: 1.6, spin: 120 }).then(() => S.burst(foe, [q], COLOR[ev.type], 1.2))));
+      await S.run(tk, [{ transform: `translateY(${dir * 16}px) scale(1.1)` }, { transform: 'none' }], 240); tk.drop(); return;
+    }
+    const f = animationOf(ev.move);
+    if (f) await f(S, { p: c.owner, q: ev.from, c: at, up: at.y > S.at(foe, 0).y }, foe, side === foe ? lanes : [], old);
     return;
   }
   if (ev.kind === 'step') {
-    await Promise.all(now.creatures.map(async n => {
+    await Promise.all(now.units.map(async n => {
       const o = before(n.uid);
-      if (o.pos == null || n.pos == null || o.pos === n.pos) return;
-      const tk = S.lift(n.owner, o.pos, true), to = S.at(n.owner, n.pos), dx = to.x - tk.home.x, dy = to.y - tk.home.y;
-      await S.run(tk, [{ transform: 'none' }, { transform: `translate(${dx / 2}px, ${dy / 2 - tk.home.h * .22}px) scale(1.06)` }, { transform: `translate(${dx}px, ${dy}px)` }], 520, { easing: 'ease-in-out' });
+      if (!o || n.lead && o.lead === n.lead || o.lane == null || n.lane == null || o.lane === n.lane) return;
+      const small = !!o.lead, tk = small ? null : S.lift(n.owner, o.lane, true), a = S.at(n.owner, o.lane), to = S.at(n.owner, n.lane), dx = to.x - a.x;
+      const el = tk || S.put(icon(n.id, ''), a.x, a.y, a.h * .5);
+      await S.run(el, [{ transform: 'none' }, { transform: `translate(${dx / 2}px, ${-a.h * .16}px) scale(1.06)` }, { transform: `translate(${dx}px, 0)` }], 480, { easing: 'ease-in-out' });
     }));
     return;
   }
-  const [q] = ev.tiles || [];
-  if (q == null) return;
-  if (ev.kind === 'ko') { const tk = S.lift(ev.side, q, true); await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: 'rotate(-8deg)', opacity: 1, offset: .2 }, { transform: 'translateY(22%) rotate(80deg) scale(.7)', opacity: 0 }], 720, { easing: 'ease-in' }); return; }
-  if (ev.kind === 'rebirth') { await S.fall(ev.side, [q], icon('Fire'), S.at(ev.side, q).h * .3, { each: 5 }); await S.pop(ev.side, q, icon('Fire'), GROW, 640, 1.2); return; }
-  if (ev.kind === 'heal') return S.pop(ev.side, q, icon('Light'), GROW, 560);
-  if (ev.kind === 'debuff') return S.pop(ev.side, q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .9, offset: .6 }, { opacity: 0 }], 640, 1);
-  if (ev.element === 'Sky') { S.wait(120).then(() => S.burst(ev.side, [q], '#ffe25a', .8)); return S.pop(ev.side, q, SHAPE.bolt(), [{ transform: 'translateY(-70%) scale(1, 1.3)', opacity: 0 }, { transform: 'none', opacity: 1, offset: .25 }, { transform: 'none', opacity: 1, offset: .6 }, { opacity: 0 }], 520, 1); }
-  if (ev.element === 'Water') return S.pop(ev.side, q, `<span class="c-ice">${raw('ice', '')}</span>`, GROW, 600);
-  if (ev.element === 'Fire') return S.pop(ev.side, q, icon('Fire'), [{ transform: 'translateY(20%) scale(.6)', opacity: 0 }, { transform: 'scale(1.05, 1.15)', opacity: .95, offset: .4 }, { transform: 'scale(.95, 1.05)', opacity: .9, offset: .7 }, { transform: 'translateY(-15%) scale(.8)', opacity: 0 }], 600, 1);
+  const [q] = lanes; if (q == null) return;
+  if (ev.kind === 'swap' || ev.kind === 'enter') {
+    const b = S.box(side, q), dir = b.y > S.at(1 - side, q).y ? 1 : -1, off = `translateY(${dir * b.h * .4}px)`;
+    if (ev.kind === 'swap') { const tk = S.lift(side, q, true); await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: `${off} scale(.6)`, opacity: 0 }], 340, { easing: 'ease-in' }); }
+    const d = S.put(raw(before(ev.actor).id, 'fig'), b.x, b.y, b.w, b.h, 'token');
+    await S.run(d, [{ transform: `${off} scale(.6)`, opacity: 0 }, { transform: 'scale(1.06)', opacity: 1, offset: .8 }, { transform: 'none', opacity: 1 }], 440);
+    return;
+  }
+  if (ev.kind === 'ko') { if (before(ev.uid)?.lead) return S.burst(side, [q], '#17212b', .9); const tk = S.lift(side, q, true); await S.run(tk, [{ transform: 'none', opacity: 1 }, { transform: 'rotate(-8deg)', opacity: 1, offset: .2 }, { transform: 'translateY(16%) rotate(80deg) scale(.7)', opacity: 0 }], 720, { easing: 'ease-in' }); return; }
+  if (ev.kind === 'rebirth') { await S.fall(side, [q], icon('Fire'), S.at(side, q).h * .3, { each: 5 }); await S.pop(side, q, icon('Fire'), GROW, 640, 1.2); return; }
+  if (ev.kind === 'heal' || ev.kind === 'recover') return S.pop(side, q, icon('Light'), GROW, 520);
+  if (ev.kind === 'debuff') return S.pop(side, q, SHAPE.stone(), [{ transform: 'translateY(40%) scaleY(.1)', opacity: .9 }, { transform: 'none', opacity: .9, offset: .6 }, { opacity: 0 }], 600, 1);
+  if (ev.kind === 'skip') return S.pop(side, q, SHAPE.ring('#7d8a90'), GROW, 420);
+  if (ev.kind === 'support') return S.pop(side, q, typeIcon(ev.type), [{ transform: 'scale(.3) rotate(0)', opacity: 0 }, { transform: 'scale(1.6) rotate(140deg)', opacity: .9, offset: .7 }, { transform: 'scale(1.8) rotate(200deg)', opacity: 0 }], 900, 1.2);
+  if (ev.type) await Promise.all(lanes.map((l, i) => S.pop(side, l, ev.kind === 'ground' && now.tiles[side][l].ice ? `<span class="c-ice">${raw('ice', '')}</span>` : typeIcon(ev.type), [{ transform: 'translateY(-50%) scale(.8)', opacity: 0 }, { transform: 'none', opacity: 1, offset: .35 }, { transform: 'none', opacity: 1, offset: .65 }, { transform: 'scale(1.2)', opacity: 0 }], 520, .8, { delay: i * 50 })));
 }
 
 // Shakes creatures that were hit and drains their HP bars, once the result is on screen.
 export function react(S, ev, prev) {
-  for (const d of ev.damage || []) {
-    const c = ev.view.creatures.find(x => x.uid === d.uid), old = prev.creatures.find(x => x.uid === d.uid);
-    if (c.pos == null) continue;
-    const t = S.tile(c.owner, c.pos), fig = t.querySelector(':scope > .fig'), bar = t.querySelector('.hp i');
-    if (c.twin != null && d.pos === c.twin) continue;
+  for (const d of ev.dmg || []) {
+    const c = ev.view.units.find(x => x.uid === d.uid), old = prev.units.find(x => x.uid === d.uid);
+    if (!c || c.lane == null || !old) continue;
+    const t = S.tile(c.owner, c.lane), fig = t.querySelector(`[data-fig="${d.uid}"]`), bar = t.querySelector(`[data-hp="${d.uid}"]`);
     if (fig) S.run(fig, [0, -9, 8, -6, 4, 0].map(x => ({ translate: `${x}px 0` })), 380, { fill: 'none' });
     if (bar) S.run(bar, [{ width: `${old.hp / old.max * 100}%` }, { width: `${c.hp / c.max * 100}%` }], 520, { fill: 'none' });
   }

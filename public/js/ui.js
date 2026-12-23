@@ -1,32 +1,22 @@
-import { CREATURES, MOVES, ELEMENTS, RULES, COST_CAP, TEAM_SIZE, PATTERN_TEXT } from './data.js';
+import { CREATURES, BOSSES, TYPES, TYPE_NAMES, RULES, TEAM_SIZE, AIM_TEXT, DIFFICULTY, SYNERGY, synergyOf } from './data.js';
 import * as E from './engine.js';
 import { icon } from './icons.js';
 import { makeStage, animateEvent, react } from './anim.js';
-import { botOrders, botReplacements, randomTeam } from './bot.js';
+import { botOrders, randomTeam } from './bot.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), dlg = $('#dlg');
-const ALL = [0, 1, 2, 3, 4, 5];
-const SQUARES = ['front left', 'front middle', 'front right', 'back left', 'back middle', 'back right'];
-const P = p => (G.cpu ? ['You', 'CPU'][p] : `Player ${p + 1}`);
-const whose = p => (G.cpu ? ['Your', "The CPU's"][p] : `Player ${p + 1}'s`);
-// The engine writes "Player 1" and "Player 2". Against the CPU, say it the way you would.
-const say = x => (!G.cpu ? x : x.replace(/Player ([12])(?:: |'s )/g, (m, n, at) => {
-  const start = at === 0 || /[.] $/.test(x.slice(0, at));
-  return n === '1' ? (start ? 'Your ' : 'your ') : start ? "The CPU's " : "the CPU's ";
-}));
-// With a lane closed there is no middle, so name squares by what is left.
-const squareName = (q, s = G.state) => (s?.closed == null ? SQUARES[q] : `${E.rowOf(q) ? 'back' : 'front'} ${q % 3 === (s.closed === 0 ? 1 : 0) ? 'left' : 'right'}`);
+const LANES = [0, 1, 2, 3, 4], KINDS = ['basic', 'skill', 'special'], KIND_NAME = { basic: 'Basic attack', skill: 'Skill', special: 'Special' };
 const store = {
-  get(k, d) { try { return JSON.parse(localStorage.getItem('cc-' + k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('cc-' + k, JSON.stringify(v)); } catch { /* storage is optional */ } },
+  get(k, d, box = 'localStorage') { try { return JSON.parse(window[box].getItem('ccl-' + k)) ?? d; } catch { return d; } },
+  set(k, v, box = 'localStorage') { try { if (v == null) window[box].removeItem('ccl-' + k); else window[box].setItem('ccl-' + k, JSON.stringify(v)); } catch { /* storage is optional */ } },
 };
-
-const fresh = () => ({ screen: 'home', cpu: false, p: 0, teams: [[], []], focus: 'dragon', state: null, orders: [{}, {}], sel: null, msg: '', log: [], picks: [[], []] });
+// mode: cpu, waves, rush, two, online
+const fresh = () => ({ screen: 'home', mode: 'cpu', me: 0, p: 0, teams: [[], []], focus: 'dragon', state: null, draft: null, sel: null, msg: '', log: [], events: [], at: 0 });
 let G = fresh();
-let skipPass = store.get('skipPass', false);
-let fast = store.get('fast', false);
-let playing = 0;                       // changes whenever playback is interrupted
+let level = store.get('level', 'normal'), fast = store.get('fast', false), auto = true;
+let playing = 0;            // changes whenever playback is interrupted
+let net = null;             // the online room
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 /* ---------- mosaic texture ---------- */
@@ -47,441 +37,447 @@ root.setProperty('--floor', mosaic([200, 12, 90], 7));
 root.setProperty('--blue-cubes', mosaic([215, 58, 36], 12));
 root.setProperty('--red-cubes', mosaic([338, 56, 31], 12));
 
+/* ---------- words ---------- */
+const two = () => G.mode === 'two';
+const sideName = p => (two() ? ['Blue', 'Red'][p] : p === G.me ? 'You' : G.mode === 'online' ? 'Opponent' : 'Enemy');
+const label = u => (E.dataOf(u).boss ? E.nameOf(u) : `${two() ? ['Blue', 'Red'][u.owner] : u.owner === G.me ? 'your' : 'enemy'} ${E.nameOf(u)}`);
+const cap = x => x.replace(/^(<[^>]+>)?([a-z])/, (m, t = '', c) => t + c.toUpperCase());
+// Event text names creatures as @uid and sides as #0 or #1. This turns them into words for whoever is watching.
+function say(text, units) {
+  const out = text.replace(/#([01])/g, (m, p) => (two() ? `${['Blue', 'Red'][p]}` : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
+    const u = units.find(x => x.uid === id); if (!u) return m;
+    const w = label(u); return `<b class="t${u.owner}">${i === 0 || /[.:!] $/.test(text.slice(0, i)) ? w[0].toUpperCase() + w.slice(1) : w}</b>`;
+  });
+  return cap(out);
+}
+const plain = html => html.replace(/<[^>]+>/g, '');
+
 /* ---------- small pieces ---------- */
-const elTag = (e, label = e) => `<span class="el el-${e}">${icon(e)}<span class="el-n">${label}</span></span>`;
-const patIcon = (mv, s) => {
-  const opts = E.patternOptions(mv, s);
-  const on = opts ? opts[0] : { three: [0, 1, 4], maze: [1, 3], random3: [1, 3, 4], fire3: [1, 3, 4], snow: [1, 3, 4] }[mv.pattern];
-  if (!on) return '<span class="pat"></span>';
-  return `<svg class="pat" viewBox="0 0 34 23" aria-hidden="true">${[3, 4, 5, 0, 1, 2].map((q, i) => !E.isOpen(s, q) ? '' : `<rect x="${(i % 3) * 11 + 1}" y="${(i / 3 | 0) * 11 + 1}" width="10" height="10" class="${on.includes(q) ? 'on' : ''}"/>`).join('')}</svg>`;
-};
-const powerText = mv => (!mv.power ? 'No damage' : mv.pattern === 'three' ? `${mv.power} x ${E.shotsOf(mv)} power` : mv.hits > 1 ? `${mv.power} x ${mv.hits} power` : `${mv.power} power`);
-const chargeText = mv => (mv.charges ? `${mv.charges} charge${mv.charges > 1 ? 's' : ''}` : '');
-const cdText = mv => (mv.cd ? `${mv.cd}-turn cooldown` : 'No cooldown');
-// left: charges remaining, when it is known
-const moveBody = (mv, note = '', s = null, left = null) => `<span class="mv-side">${patIcon(mv, s)}${mv.charges ? `<span class="ch ${left != null && left <= 1 ? 'low' : ''}" title="Charges">${left == null ? mv.charges : `${left}/${mv.charges}`}<span class="sr"> charges</span></span>` : ''}</span><span class="mv-main"><b>${mv.name}</b><span class="mv-sub">${mv.element ? elTag(mv.element) : ''} <span>${mv.flat ? `${mv.power} damage` : powerText(mv)}</span></span><span class="mv-sub"><span class="m-pat">${PATTERN_TEXT[mv.pattern]}${mv.melee ? ', melee' : ''}.</span> <span class="${note ? '' : 'm-cd'}">${note || cdText(mv)}</span></span></span>`;
-
-function statBlock(c) {
-  return `<dl class="stats"><div><dt>HP</dt><dd>${c.hp}</dd></div><div><dt>Defense</dt><dd>${c.def}</dd></div><div><dt>Speed</dt><dd>${c.spd}</dd></div></dl>
-  <ul class="els">${ELEMENTS.map(e => `<li>${elTag(e)}<span class="bar"><i class="bg-${e}" style="width:${c.el[e] / 1.3}%"></i></span><span class="num">${c.el[e]}</span></li>`).join('')}</ul>
-  <p class="aff">Resists ${elTag(c.resist)} and is weak to ${elTag(c.weak)}</p>
-  <p><b>${c.ability.name}.</b> ${c.ability.text}</p>`;
+const typeTag = t => `<span class="el el-${t}">${icon(t)}<span class="el-n">${t}</span></span>`;
+const ARROW = { [-1]: 'M36 74L20 44M6 18L34 32L10 48Z', 0: 'M50 66V36M50 4L66 32H34Z', 1: 'M64 74L80 44M94 18L66 32L90 48Z' };
+const arrowsIcon = (arrows, down = false) => `<svg class="arrows ${down ? 'down' : ''}" viewBox="0 0 100 100" aria-hidden="true">${LANES.slice(0, 3).map(i => i - 1).map(a => `<path class="${arrows.includes(a) ? 'on' : ''}" d="${ARROW[a]}"/>`).join('')}</svg>`;
+const arrowText = c => c.arrows.map(a => ({ [-1]: 'left', 0: 'straight', 1: 'right' }[a])).join(', ');
+// Which lanes a move covers, drawn as the enemy row above the user's own row.
+function aimIcon(c, mv) {
+  const top = { arrows: c.arrows, front: [0], wide: [-1, 0, 1], diag: [-1, 1], pick: [1], all: [-2, -1, 0, 1, 2], random3: [-2, 0, 1], maze: [-1, 1] }[mv.aim] || [], low = { self: [0], near: [-1, 0, 1], ally: [1] }[mv.aim] || [];
+  const cell = (o, y, on, me) => `<rect x="${(o + 2) * 9 + 1}" y="${y}" width="8" height="8" class="${on ? 'on' : ''} ${me ? 'me' : ''}"/>`;
+  return `<svg class="pat" viewBox="0 0 46 20" aria-hidden="true">${[-2, -1, 0, 1, 2].map(o => cell(o, 1, top.includes(o)) + cell(o, 11, low.includes(o), o === 0)).join('')}</svg>`;
 }
+const moveFacts = mv => [mv.power ? `${mv.power} power` : 'No damage', AIM_TEXT[mv.aim], mv.kind === 'basic' ? null : `${mv.kind === 'special' ? Math.max(mv.cd, RULES.specialCd) : mv.cd}-turn cooldown`].filter(Boolean).join('. ') + '.';
+const pips = (n, max) => `<span class="pips" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
 
-/* ---------- setup ---------- */
-const costOf = t => t.reduce((s, x) => s + CREATURES[x.id].cost, 0);
+function typeWheel(focus = null) {
+  const pos = i => { const a = (i * 60 - 90) * Math.PI / 180; return [150 + Math.cos(a) * 104, 140 + Math.sin(a) * 104]; };
+  const arrows = TYPE_NAMES.map((t, i) => { const [x, y] = pos(i), [X, Y] = pos(i + 1), d = Math.hypot(X - x, Y - y), ux = (X - x) / d, uy = (Y - y) / d; const a = [x + ux * 34, y + uy * 34], b = [X - ux * 38, Y - uy * 38]; return `<path class="beat" d="M${a}L${b}M${b[0] - ux * 9 - uy * 7} ${b[1] - uy * 9 + ux * 7}L${b}L${b[0] - ux * 9 + uy * 7} ${b[1] - uy * 9 - ux * 7}"/>`; }).join('');
+  const bonds = [0, 1, 2].map(i => { const a = pos(i), b = pos(i + 3); return `<path class="bond" d="M${a}L${b}"/>`; }).join('');
+  return `<svg class="wheel" viewBox="0 0 300 280" role="img" aria-label="Type chart. ${TYPE_NAMES.map(t => `${t} beats ${TYPES[t].beats} and has synergy with ${TYPES[t].synergy}`).join('. ')}.">${bonds}${arrows}${TYPE_NAMES.map((t, i) => { const [x, y] = pos(i); return `<g class="node ${t === focus ? 'me' : ''}" style="color:var(--${t})"><circle cx="${x}" cy="${y}" r="29"/><svg x="${x - 13}" y="${y - 20}" width="26" height="26">${icon(t)}</svg><text x="${x}" y="${y + 19}">${t}</text></g>`; }).join('')}</svg>
+  <p class="hint wheelkey"><span class="k-beat"></span> beats, for 50% more damage. The other way does 25% less. <span class="k-bond"></span> synergy.</p>`;
+}
+function sheet(c, full = true) {
+  const t = TYPES[c.type], syn = synergyOf(c.type, t.synergy);
+  const stat = (n, v, on) => `<div class="${on ? 'pref' : ''}"><dt>${n}</dt><dd>${v}</dd></div>`;
+  return `<dl class="stats">${stat('HP', c.hp)}${stat(`${icon('phys')} Physical attack`, c.pa, c.stat === 'p')}${stat(`${icon('spec')} Special attack`, c.sa, c.stat === 's')}${stat(`${icon('phys')} Physical defense`, c.pd)}${stat(`${icon('spec')} Special defense`, c.sd)}</dl>
+  <p class="hint">Attacks with its ${c.stat === 'p' ? 'physical' : 'special'} attack, the higher of the two.</p>
+  <div class="facts">${c.boss ? '' : `<div><h3>Attack arrows</h3><div class="fact">${arrowsIcon(c.arrows)}<p>${cap(arrowText(c))}. ${c.boss ? '' : ['', 'Can lead 2 partners.', 'Can lead 1 partner.', 'Cannot lead a joint attack.'][c.arrows.length]}</p></div></div>`}
+    <div><h3>Weak spot</h3><div class="fact"><span class="spot spot-${c.weak}">${icon(c.id)}</span><p>${cap(c.weak)}. Breaks after ${c.brk} hits there.</p></div></div>
+    <div><h3>Type</h3><p>${typeTag(c.type)}. Beats ${typeTag(t.beats)}, weak to ${typeTag(t.weakTo)}, synergy with ${typeTag(t.synergy)}.</p></div></div>
+  <p class="abil"><b>${c.ability.name}.</b> ${c.ability.text}</p>
+  ${full && !c.boss ? `<div class="kit">${KINDS.map(k => `<div class="mvcard">${aimIcon(c, c[k])}<div><b>${c[k].name}</b> <span class="kind">${KIND_NAME[k]}</span><p>${moveFacts(c[k])} ${c[k].text}</p></div></div>`).join('')}</div>${syn ? `<p class="hint">Joint attack with a ${t.synergy} creature: <b>${syn.name}</b>. ${syn.text}</p>` : ''}` : ''}
+  ${c.boss ? `<div class="kit">${[...c.p1, ...c.p2.filter(m => !c.p1.some(x => x.name === m.name)), c.ult].map(m => `<div class="mvcard one"><div><b>${m.name}</b> <span class="kind">${m.charge ? 'Winds up first' : c.p1.includes(m) ? '' : 'Below half HP'}</span><p>${bossMove(m)}</p></div></div>`).join('')}</div>` : ''}`;
+}
+const bossMove = m => `${m.power} power. ${m.kind === 'all' ? 'Hits every lane' : m.kind === 'pick' ? (m.low ? 'Hits the creature with the least HP' : `Hits ${m.n} creature${m.n > 1 ? 's' : ''} wherever they stand`) : `Hits ${m.w} lane${m.w > 1 ? 's' : ''}, shown in advance`}.${m.inflict ? ` Causes ${m.inflict.map(x => E.FX_TEXT[x[0]][0].toLowerCase()).join(' and ')}.` : ''}${m.ground ? ` Leaves ${{ fire: 'fire', ice: 'ice', puddle: 'puddles' }[m.ground[0]]}.` : ''}`;
+
+/* ---------- home, setup, dex ---------- */
+const seg = (act, list, on) => `<div class="seg" role="group">${list.map(([id, n]) => `<button type="button" data-act="${act}" data-id="${id}" data-k="${act}-${id}" class="${id === on ? 'on' : ''}" aria-pressed="${id === on}">${n}</button>`).join('')}</div>`;
+const levels = () => seg('level', Object.entries(DIFFICULTY).map(([k, d]) => [k, d.name]), level);
 const homeScreen = () => `<div class="home"><div class="frieze" aria-hidden="true">${Object.keys(CREATURES).map(id => `<span>${icon(id)}</span>`).join('')}</div>
-  <h2>Outguess your opponent on a 2 by 3 grid</h2>
-  <p>Pick 4 creatures from mythology, then aim at the square where you think the enemy will be.</p>
-  <div class="btns"><button type="button" class="main" data-act="mode" data-id="cpu" data-k="cpu">Play against the CPU</button><button type="button" data-act="mode" data-id="two" data-k="two">Two players, one device</button></div></div>`;
+  <h2>Three creatures, five lanes, one weak spot to find</h2>
+  <p>Pick 4 creatures from mythology. Line up your attacks, break the enemy's guard and join forces.</p>
+  <div class="modes">${[['cpu', 'Play against the CPU', 'One battle, 4 against 4', 'main'], ['online', 'Play online', 'Share a 4-letter code with a friend', 'main'], ['waves', 'Waves and a boss', 'Two teams, then a boss'], ['rush', 'Boss rush', 'All 6 bosses in a row'], ['two', 'Two players, one device', 'Take turns on this screen'], ['dex', 'Creature Dex', 'Every creature and boss']].map(([id, n, d, c = '']) => `<button type="button" class="${c}" data-act="mode" data-id="${id}" data-k="mode-${id}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>`;
+const card = (c, on, tag = '') => `<button type="button" class="card ${tag ? 'in' : ''} ${on ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${on}">${icon(c.id)}<b>${c.name}</b><span class="el-${c.type}">${icon(c.type)} ${c.type}</span>${tag ? `<em>${tag}</em>` : ''}</button>`;
+const dexScreen = () => { const f = CREATURES[G.focus] || BOSSES[G.focus]; return `<div class="setup dex"><section class="roster"><h2>Creature Dex</h2>${seg('filter', [['all', 'All'], ...TYPE_NAMES.map(t => [t, t]), ['boss', 'Bosses']], G.filter || 'all')}
+  <div class="cards">${(G.filter === 'boss' ? Object.values(BOSSES) : Object.values(CREATURES).filter(c => !G.filter || G.filter === 'all' || c.type === G.filter)).map(c => card(c, c.id === G.focus)).join('')}</div></section>
+  <section class="detail"><div class="detail-head">${icon(f.id, 'big')}<div><h2>${f.name}</h2>${typeTag(f.type)}${f.about ? `<p>${f.about}</p>` : ''}</div></div>${sheet(f)}</section>
+  <section class="lineup"><h3>Type chart</h3>${typeWheel(f.type)}</section></div>`; };
 function setupScreen() {
-  const t = G.teams[G.p], f = CREATURES[G.focus], mine = t.find(x => x.id === G.focus), cost = costOf(t);
-  const err = E.teamError(t);
-  return `<div class="setup side-${G.p}">
-  <section class="roster"><h2>${G.cpu ? 'Choose your team' : `${P(G.p)}, choose your team`}</h2>
-    <p class="hint">Pick ${TEAM_SIZE} creatures worth ${COST_CAP} points or less.</p>
-    <div class="cards">${Object.values(CREATURES).map(c => {
-      const x = t.find(y => y.id === c.id);
-      return `<button type="button" class="card ${x ? 'in' : ''} ${G.focus === c.id ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${G.focus === c.id}">${icon(c.id)}<b>${c.name}</b><span>${c.cost} points</span>${x ? `<em>${x.pos == null ? 'Reserve' : 'Starting'}</em>` : ''}</button>`;
-    }).join('')}</div></section>
-  <section class="detail"><div class="detail-head">${icon(f.id, 'big')}<div><h2>${f.name}</h2>
-      <button type="button" class="${mine ? '' : 'main'}" data-act="toggle" data-k="toggle" ${!mine && (t.length >= TEAM_SIZE || cost + f.cost > COST_CAP) ? 'disabled' : ''}>${mine ? 'Remove from team' : 'Add to team'}</button>
-      ${!mine && t.length >= TEAM_SIZE ? '<p class="hint">Your team is full. Remove a creature first.</p>' : !mine && cost + f.cost > COST_CAP ? `<p class="hint">Not enough points left (${COST_CAP - cost}).</p>` : ''}</div></div>
-    ${statBlock(f)}
-    <h3>${mine ? `Moves, ${mine.moves.length} of 4 equipped` : 'Available moves'}</h3>
-    <div class="moves">${f.moves.map((id, i) => {
-      const mv = MOVES[id], on = mine ? mine.moves.includes(id) : i < 4;
-      return `<button type="button" class="mv ${on ? 'on' : ''}" data-act="equip" data-id="${id}" data-k="e-${id}" aria-pressed="${on}" ${mine ? '' : 'disabled'}>${moveBody(mv)}<span class="mv-text">${mv.text}</span></button>`;
-    }).join('')}</div></section>
-  <section class="lineup"><h3>Your team</h3>
-    <p class="points"><b>${cost}</b> of ${COST_CAP} points used</p>
-    <ul class="slots">${[0, 1, 2, 3].map(i => t[i] ? `<li><button type="button" data-act="focus" data-id="${t[i].id}" data-k="s-${i}" class="${t[i].id === G.focus ? 'focus' : ''}">${icon(t[i].id)}<span>${CREATURES[t[i].id].name}</span></button></li>` : '<li class="empty">Open</li>').join('')}</ul>
-    <h3>Starting squares</h3>
-    <p class="hint">${mine ? `Tap a square to place ${f.name}. Tap ${f.name} to move it to reserve.` : 'Two creatures start on the grid. The other two wait in reserve.'}</p>
-    <div class="board mini"><div class="grid-side s${G.p}">${ALL.map(q => { const c = t.find(x => x.pos === q); return `<button type="button" class="sq" data-act="place" data-q="${q}" data-k="p-${q}" aria-label="${SQUARES[q]}${c ? ', ' + CREATURES[c.id].name : ''}">${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
-      <p class="rowlabel">Top row is the front</p></div>
-    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${G.cpu ? 'Start battle' : 'Lock in team'}</button>
-    ${err ? `<p class="hint">${err}</p>` : ''}
-    <button type="button" class="wide" data-act="random" data-k="random">Fill with a random team</button></section></div>`;
+  const t = G.teams[G.p], f = CREATURES[G.focus], mine = t.find(x => x.id === G.focus), err = E.teamError(t), online = G.mode === 'online';
+  const title = two() ? `${sideName(G.p)}, choose your team` : 'Choose your team';
+  return `<div class="setup side-${G.p}"><section class="roster"><h2>${title}</h2>
+    ${online ? roomNote() : `<p class="hint">Pick ${TEAM_SIZE}. Three start on the lanes and one waits in reserve.</p>`}
+    <div class="cards">${Object.values(CREATURES).map(c => { const x = t.find(y => y.id === c.id); return card(c, G.focus === c.id, x ? (x.lane == null ? 'Reserve' : `Lane ${x.lane + 1}`) : ''); }).join('')}</div></section>
+  <section class="detail"><div class="detail-head">${icon(f.id, 'big')}<div><h2>${f.name}</h2>${typeTag(f.type)}
+    <button type="button" class="${mine ? '' : 'main'}" data-act="toggle" data-k="toggle" ${!mine && t.length >= TEAM_SIZE ? 'disabled' : ''}>${mine ? 'Remove from team' : t.length >= TEAM_SIZE ? 'Team is full' : 'Add to team'}</button></div></div>${sheet(f)}</section>
+  <section class="lineup"><h3>Your lineup</h3>
+    <div class="minirow s${G.p}">${LANES.map(l => { const c = t.find(x => x.lane === l); return `<button type="button" class="sq ${c && c.id === G.focus ? 'sel' : ''}" data-act="place" data-q="${l}" data-k="p-${l}" aria-label="Lane ${l + 1}${c ? ', ' + CREATURES[c.id].name : ', open'}"><span class="ln">${l + 1}</span>${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
+    <p class="res">Reserve: ${t.filter(x => x.lane == null).map(x => `<button type="button" data-act="focus" data-id="${x.id}" data-k="r-${x.id}" class="${x.id === G.focus ? 'on' : ''}">${icon(x.id)} ${CREATURES[x.id].name}</button>`).join('') || 'nobody yet'}</p>
+    <p class="hint">${G.msg || (mine ? `Tap a lane to put ${f.name} there. If someone is in it, they trade places.` : 'Choose a creature in your team, then tap a lane to place it.')}</p>
+    ${G.mode === 'cpu' || G.mode === 'waves' ? `<h3>Difficulty</h3>${levels()}` : ''}
+    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${online ? 'Lock in team' : two() && G.p === 0 ? 'Next: Red picks' : 'Start battle'}</button>
+    ${err ? `<p class="hint">${err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">Fill with a random team</button></section></div>`;
 }
+
+/* ---------- online screens ---------- */
+const roomLink = () => `${location.origin}${location.pathname}#${net.code}`;
+const roomNote = () => { const o = net?.view?.players[1 - G.me]; return `<p class="room">Room <b>${net.code}</b> ${o?.joined ? (o.ready ? 'Your opponent has locked in a team.' : 'Your opponent is choosing a team.') : 'Send this code to a friend.'} <button type="button" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button></p>`; };
+const lobbyScreen = () => `<div class="pass"><h2>Play online</h2><button type="button" class="main" data-act="create" data-k="create">Create a room</button><p>or join a friend's room</p>
+  <form data-form="join"><label for="code">Room code</label><input id="code" name="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${G.code || ''}"><button type="submit">Join</button></form>${G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}</div>`;
+const waitScreen = () => { const o = net.view?.players[1 - G.me]; return `<div class="pass"><h2>${o?.joined ? 'Your opponent is choosing a team' : 'Waiting for a friend to join'}</h2><p class="bigcode">${net.code}</p><p>${o?.joined ? 'The battle starts as soon as they lock in.' : 'They choose Play online and type this code, or open your link.'}</p>
+  <div class="btns"><button type="button" class="main" data-act="copy" data-k="copy">${G.copied ? 'Copied' : 'Copy link'}</button><button type="button" data-act="unlock" data-k="unlock">Change my team</button></div></div>`; };
 
 /* ---------- board ---------- */
 const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
-const fxList = (s, c) => Object.keys(c.fx).filter(k => c.fx[k].until >= s.turn);
-
-function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = [], actor = null, sel = null, act = 'tile', nums = {} } = {}) {
-  const sq = (p, q) => {
-    const c = s.creatures.find(x => x.owner === p && (x.pos === q || (x.twin != null && x.twin === q)) && !x.ko), t = s.tiles[p][q];
-    const mark = (p === bottom ? ownMarks : foeMarks)[q] || '';
-    const terrain = [t.fire && (t.fire.hell ? 'hell fire' : 'fire'), t.puddle && 'puddle', t.ice && 'ice', t.light && 'bright light', t.dark && 'darkness', t.block && 'blocked'].filter(Boolean);
-    const dmg = c && damage.find(d => d.uid === c.uid && (c.twin == null || d.pos == null || d.pos === q));
-    return `<button type="button" class="sq ${mark.cls || ''} ${t.fire ? (t.fire.hell ? 'hell' : 'fire') : ''} ${t.puddle ? 'wet' : ''} ${t.ice ? 'icy' : ''} ${t.light ? 'lit-up' : ''} ${t.dark ? 'gloom' : ''} ${t.block ? 'block' : ''} ${c && c.uid === sel ? 'sel' : ''} ${c && c.uid === actor ? 'actor' : ''} ${c?.fx.ascend ? 'aloft' : ''} ${c?.fx.submerged ? 'under' : ''}" data-act="${act}" data-p="${p}" data-q="${q}" data-k="t-${p}-${q}"
-      aria-label="${whose(p)} ${squareName(q, s)} square${c ? `, ${E.nameOf(c)}, ${c.hp} of ${c.max} HP` : ''}${terrain.length ? ', ' + terrain.join(', ') : ''}${mark.label ? ', ' + mark.label : ''}">
-      ${terrain.length ? `<span class="terrain">${t.fire ? icon('Fire', t.fire.hell ? 'c-hell' : 'c-Fire') : ''}${t.puddle ? icon('puddle', 'c-Water') : ''}${t.ice ? icon('ice', 'c-ice') : ''}${t.light ? icon('Light', 'c-Light') : ''}${t.dark ? icon('Dark', 'c-Dark') : ''}</span>` : ''}
-      ${t.block ? icon('wall', 'wallfig') : ''}
-      ${c ? `${icon(c.id, 'fig')}<span class="plate"><span class="nm">${nums[c.uid] ? `<span class="num n${c.owner} ${nums[c.uid].done ? 'spent' : ''}">${nums[c.uid].n}</span>` : ''}<span class="nt">${E.nameOf(c)}</span></span><span class="hp ${hpClass(c)}"><i style="width:${c.hp / c.max * 100}%"></i></span><span class="hpn">${c.hp}</span></span>${fxList(s, c).length ? `<span class="fxn">${fxList(s, c).length} effect${fxList(s, c).length > 1 ? 's' : ''}</span>` : ''}` : ''}
-      ${ghosts[q] && p === bottom ? `<span class="ghost">${icon(ghosts[q], 'fig')}</span>` : ''}
-      ${mark.badge ? `<span class="badge">${mark.badge}</span>` : ''}
-      ${dmg ? `<span class="dmg ${dmg.mult > 1 ? 'weak' : dmg.mult < 1 ? 'resist' : ''}">-${dmg.amount}${dmg.mult > 1 ? '<b>WEAK!</b>' : dmg.mult < 1 ? '<b>RESIST!</b>' : ''}</span>` : ''}</button>`;
+const fxList = u => Object.keys(u.fx).filter(k => k !== 'clay');
+const bad = k => E.HARMFUL.includes(k);
+// marks: { 'side-lane': { cls, badge } }. dmg: numbers from the event on screen. cast: predicted results by uid.
+function board(s, { marks = {}, dmg = [], cast = {}, actor = null, sel = null, order = {}, act = 'tile', lines = '', top = 1 } = {}) {
+  const tile = (p, l) => {
+    const us = E.inLane(s, p, l), u = us[0], d = u && E.dataOf(u), t = s.tiles[p][l], m = marks[`${p}-${l}`] || {}, boss = d?.boss;
+    const ground = Object.keys(t).filter(k => k !== 'left'), hidden = dmg.filter(x => us.some(y => y.uid === x.uid));
+    const threat = p !== top && s.intent && s.intent.kind === 'cols' && s.intent.lanes.includes(l);
+    const say1 = [`${two() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
+    const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${E.nameOf(x)}</span></span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
+    return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''}"
+      ${boss ? 'style="grid-column:span 3"' : ''} data-act="${act}" data-p="${p}" data-q="${boss ? 2 : l}" data-k="t-${p}-${l}" aria-label="${say1}">
+      ${ground.length ? `<span class="terrain">${ground.map(k => icon({ fire: 'Fire', puddle: 'puddle', ice: 'ice', light: 'Light', dark: 'Dark', block: 'wall' }[k], { fire: t.fire?.hell ? 'c-hell' : 'c-Fire', puddle: 'c-Water', ice: 'c-ice', light: 'c-Light', dark: 'c-Dark', block: '' }[k])).join('')}</span>` : ''}
+      ${t.block ? icon('wall', 'wallfig') : ''}<span class="ln">${l + 1}</span>
+      ${u ? `<span class="body"><span class="fig" data-fig="${u.uid}">${icon(u.id)}</span>${us.slice(1).map((x, i) => `<span class="fig2 f${i}" data-fig="${x.uid}">${icon(x.id)}</span>`).join('')}
+        <span class="guard w-${d.weak} ${cast[u.uid]?.spot ? 'cut' : ''}" title="Weak spot: ${d.weak}">${pips(u.brk, d.brk)}</span>${boss ? '' : arrowsIcon(d.arrows, p === top)}
+        ${u.broken ? '<span class="tagline">Broken</span>' : u.fx.stone ? '<span class="tagline">Stone</span>' : u.winding ? '<span class="tagline">Winding up</span>' : ''}
+        ${fxList(u).length ? `<span class="fxn ${fxList(u).some(bad) ? 'bad' : ''}">${fxList(u).length}<span class="sr"> effects</span></span>` : ''}</span><span class="plates">${us.map(plate).join('')}</span>` : ''}
+      ${m.badge ? `<span class="badge">${m.badge}</span>` : ''}
+      ${us.map(x => cast[x.uid]).filter(Boolean).map(c => `<span class="cast ${c.mult > 1 ? 'weak' : c.mult < 1 ? 'resist' : ''}">${c.ko ? 'KO' : c.amount}${c.broke ? `${icon('broken')}` : ''}</span>`).slice(0, 1).join('')}
+      ${hidden.length ? `<span class="dmgs">${hidden.map(x => `<span class="dmg ${x.mult > 1 ? 'weak' : x.mult < 1 ? 'resist' : ''}">-${x.amount}${x.crit ? '<b>CRITICAL!</b>' : ''}${x.mult > 1 ? '<b>WEAK!</b>' : x.mult < 1 ? '<b>RESIST!</b>' : ''}${x.broke ? '<b class="brk">BREAK!</b>' : ''}</span>`).join('')}</span>` : ''}</button>`;
   };
-  const top = 1 - bottom, two = s.closed == null ? '' : 'two', open = q => E.isOpen(s, q);
-  const strip = p => `<div class="strip ${p === bottom ? 'own' : ''}"><span>${P(p)}</span>${s.creatures.filter(c => c.owner === p).map(c => `<button type="button" class="chip ${c.ko ? 'ko' : c.pos == null ? 'res' : ''}" data-act="info" data-uid="${c.uid}" data-k="i-${c.uid}" aria-label="${E.nameOf(c)} details${c.ko ? ', knocked out' : c.pos == null ? ', in reserve' : ''}">${icon(c.id)}<span>${c.ko ? 'Out' : c.hp}</span></button>`).join('')}</div>`;
-  return `<div class="board">${strip(top)}
-    <div class="grid-side s${top} ${two}" role="group" aria-label="${whose(top)} grid">${[3, 4, 5, 0, 1, 2].filter(open).map(q => sq(top, q)).join('')}</div>
-    <div class="grid-side s${bottom} ${two}" role="group" aria-label="${whose(bottom)} grid">${ALL.filter(open).map(q => sq(bottom, q)).join('')}</div>${strip(bottom)}</div>`;
+  const row = p => { const b = E.active(s, p).some(u => E.dataOf(u).boss); return `<div class="row s${p}" role="group" aria-label="${sideName(p)}">${LANES.filter(l => !b || ![1, 3].includes(l)).map(l => tile(p, l)).join('')}</div>`; };
+  const strip = p => { const res = E.reserve(s, p), out = s.units.filter(u => u.owner === p && u.ko), it = p === 1 && s.intent; return `<div class="strip"><b class="t${p}">${sideName(p)}</b>${it ? `<span class="intent">Next: <b>${it.name}</b>${it.charge ? (it.wound ? ', now' : ', winds up first') : ''}</span>` : ''}${s.waves && p === 1 ? `<span>${s.waves > 3 ? 'Boss' : 'Wave'} ${s.wave} of ${s.waves}</span>` : ''}
+    ${res.map(u => `<button type="button" class="chip" data-act="info" data-uid="${u.uid}" data-k="i-${u.uid}">${icon(u.id)}<span>${u.hp} HP in reserve</span></button>`).join('')}${out.length ? `<span class="outs" aria-label="${out.length} knocked out">${out.map(u => icon(u.id)).join('')}</span>` : ''}</div>`; };
+  return `<div class="board">${strip(top)}${row(top)}<div class="gap" aria-hidden="true">${lines ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines}</svg>` : ''}</div>${row(1 - top)}${strip(1 - top)}</div>`;
 }
+const topSide = () => (two() ? 1 : 1 - G.me);
 
 /* ---------- planning ---------- */
-const ord = uid => (G.orders[G.p][uid] ||= { step: null, move: null });
-const cleaned = p => Object.fromEntries(Object.entries(G.orders[p]).map(([u, o]) => [u, o.switchTo ? { switchTo: o.switchTo, step: o.step } : { step: o.step, move: o.move ? { id: o.move.id, target: o.move.target, ...(o.move.target2 ? { target2: o.move.target2 } : {}) } : null }]));
-const allyOf = c => E.active(G.state, c.owner).find(a => a !== c);
-const allyOrder = c => { const a = allyOf(c); return a ? G.orders[c.owner][a.uid] || {} : {}; };
-
-// Which of Golem's two bodies is being aimed.
-const aimKey = (c, mv) => (c.twin != null && G.body === 1 && mv.power && !mv.flat && E.needsTarget(mv, G.state) ? 'target2' : 'target');
-const chargingNow = (c, mv) => mv.charge && !E.chargeReady(G.state, c);
-
-function previewLines(c, mv) {
-  if (!mv.power || chargingNow(c, mv)) return '';
-  if (mv.flat) return `<p>${mv.power} damage to anyone hit. Costs ${E.nameOf(c)} ${Math.round(c.max * RULES.sufferCost)} HP.</p>`;
-  const pow = E.powerOf(G.state, c, mv);
-  return `<ul class="pre">${E.active(G.state, 1 - c.owner).map(e => {
-    const one = Math.max(1, Math.round(E.hitDamage(G.state, c, e, mv, pow) * (c.twin != null ? .5 : 1) * (e.twin != null ? .5 : 1))), n = E.shotsOf(mv), m = E.affinityMult(G.state, e, mv.element);
-    if (E.has(G.state, c, 'charmed') && c.fx.charmed.by === e.uid) return `<li>${E.nameOf(e)}: <b>no damage</b>, charmed</li>`;
-    const total = mv.pattern === 'three' ? `${one} per hit, ${one * n} if all ${n} land` : one * mv.hits;
-    return `<li>${E.nameOf(e)}: <b>${total}</b>${e.twin != null || c.twin != null ? ' per body' : ''}${m > 1 ? ', weak' : m < 1 ? ', resists' : ''}</li>`;
-  }).join('')}</ul>`;
+const side = () => G.state.active;
+const newDraft = () => ({ place: {}, act: {}, swap: null });
+const spot = u => G.draft.place[u.uid] || { lane: u.lane, lead: u.lead || null };
+const fieldNow = () => E.afterMoves(G.state, side(), G.draft);
+// A creature swapping in stands in for the one it replaces, so moving it moves that one.
+const standIn = uid => (G.draft.swap && uid === E.reserve(G.state, side())[0]?.uid ? G.draft.swap : uid);
+const placed = () => { const r = {}; for (const u of E.active(G.state, side())) r[u.uid] = { ...spot(u) }; return r; };
+function tryPlace(next) {
+  const err = E.placeError(G.state, side(), next);
+  if (err) { G.msg = err; return false; }
+  G.draft.place = next; G.msg = '';
+  for (const [uid, p] of Object.entries(next)) if (p.lead) { delete G.draft.act[uid]; if (G.draft.act[p.lead]?.kind !== 'basic') G.draft.act[p.lead] = { kind: 'basic' }; }
+  return true;
 }
-function aimHint(mv, t, c) {
-  if (chargingNow(c, mv)) return 'Charges this turn. Aim and fire it next turn.';
-  if (['fire3', 'snow'].includes(mv.pattern) || mv.pattern === 'random3') return 'The squares are picked at random.';
-  if (E.patternOptions(mv, G.state)?.length === 1) return E.patternOptions(mv, G.state)[0].length === E.openSquares(G.state).length ? 'Covers every enemy square.' : 'Always hits the same squares.';
-  if (mv.pattern === 'three') return (t?.tiles?.length || 0) < E.shotsOf(mv) ? `Tap enemy squares to aim. ${E.shotsOf(mv) - (t?.tiles?.length || 0)} left.` : 'All aimed. Tap again to start over.';
-  if (mv.pattern === 'maze') return ['Tap any 2 enemy squares to block next turn.', 'Tap 1 more, or lock in with just this one.', 'Both squares chosen.'][t?.tiles?.length || 0];
-  if (mv.reposition) return !t ? 'Tap the enemy square to hit.' : t.to == null ? 'Now tap where to send the creature.' : `Sends the creature to the ${squareName(t.to)} square. Tap to aim again.`;
-  if (mv.pattern === 'enemy') return t ? `Targeting ${E.nameOf(E.get(G.state, t.uid))}.` : 'Tap an enemy creature.';
-  if (mv.pattern === 'copy') { const e = t && E.get(G.state, t.uid), a = e && E.affinityOf(G.state, e); return t ? `Copying ${E.nameOf(e)}: resists ${a.resist}, weak to ${a.weak}.` : 'Tap any other creature to copy it.'; }
-  if (E.patternOptions(mv)) return t ? 'Tap another square to change your aim.' : 'Tap an enemy square to aim.';
-  return '';
+function moveTo(uid, lane) {
+  const next = placed(), me = standIn(uid);
+  next[me] = { lane, lead: null };
+  for (const p of Object.values(next)) if (p.lead === me) p.lane = lane;
+  tryPlace(next);
 }
-function planScreen() {
-  const s = G.state, p = G.p, mine = E.active(s, p);
-  if (!mine.some(c => c.uid === G.sel)) G.sel = mine[0].uid;
-  const c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && MOVES[o.move.id];
-  const ownMarks = {}, foeMarks = {}, ghosts = {};
-  for (const a of mine) { const x = G.orders[p][a.uid]; if (x?.step != null && !x.switchTo) ghosts[x.step] = a.id; if (x?.switchTo) ghosts[x.step ?? a.pos] = E.get(s, x.switchTo).id; }
-  const steps = E.stepOptions(s, c, allyOrder(c));
-  steps.forEach(q => { if (!E.at(s, p, q)) ownMarks[q] = { cls: o.step === q ? 'stepped' : 'canstep', label: 'can step here' }; });
-  const paint = (x, cls) => {
-    const m = x?.move && MOVES[x.move.id], t = x?.move?.target;
-    if (!m || x.switchTo || !t) return;
-    if (t.uid) { const e = E.get(s, t.uid); (e.owner === p ? ownMarks : foeMarks)[e.pos] = { cls: `${cls} aim-${m.element}`, label: 'targeted' }; return; }
-    (t.tiles || []).forEach(q => { const n = m.pattern === 'three' ? t.tiles.filter(z => z === q).length : 0; foeMarks[q] = { cls: `${cls} aim-${m.element}`, badge: n ? `${n} hit${n > 1 ? 's' : ''}` : '', label: 'targeted' }; });
-    if (t.to != null) foeMarks[t.to] = { cls: 'sendto', badge: 'Send here', label: 'destination' };
-  };
-  const ally = allyOf(c), key = mv ? aimKey(c, mv) : 'target', two = mv && c.twin != null && mv.power && !mv.flat && E.needsTarget(mv, s);
-  if (ally) paint(G.orders[p][ally.uid], 'aim2');
-  if (two) paint({ ...o, move: { id: mv.id, target: o.move[key === 'target' ? 'target2' : 'target'] } }, 'aim2');
-  if (mv) paint({ ...o, move: { id: mv.id, target: o.move[key] } }, 'aim');
-  const summary = a => { const x = G.orders[p][a.uid] || {}; return x.switchTo ? `${x.step != null ? 'Step, then switch' : 'Switch'} to ${E.nameOf(E.get(s, x.switchTo))}` : [x.move && MOVES[x.move.id].name, x.step != null && 'step'].filter(Boolean).join(' and ') || 'No orders yet'; };
-  const canSwap = ally && steps.includes(ally.pos);
-  const res = E.reserve(s, p);
-  const fx = fxList(s, c);
-  const info = G.msg ? `<p class="err" role="alert">${G.msg}</p>`
-    : o.switchTo ? `<p>${E.nameOf(E.get(s, o.switchTo))} comes in on ${o.step != null ? 'the square you step to' : 'this square'}.</p><p>${E.canStep(s, c) ? `${E.nameOf(c)} can step first, but cannot use a move this turn.` : `${E.nameOf(c)} cannot step or use a move this turn.`}</p>`
-    : mv ? `${two ? `<div class="bodies">${[0, 1].map(i => `<button type="button" data-act="body" data-i="${i}" data-k="body-${i}" class="${(G.body === 1 ? 1 : 0) === i ? 'on' : ''}" aria-pressed="${(G.body === 1 ? 1 : 0) === i}">Body ${i + 1}${o.move[i ? 'target2' : 'target'] ? ', aimed' : ''}</button>`).join('')}</div>` : ''}<p class="do">${aimHint(mv, o.move[key], c)}</p>${previewLines(c, mv)}<p>${mv.melee ? 'Melee. ' : ''}${mv.text}<span class="short"> ${cdText(mv)}.</span></p>`
-    : `<p class="do">Pick a move${E.canStep(s, c) ? ', then tap a dashed square if you want to step.' : `. ${E.nameOf(c)} cannot step this turn.`}</p>${fx.length ? `<p class="fxs">${fx.map(k => `<span>${E.FX_TEXT[k].name}: ${E.FX_TEXT[k].text}</span>`).join('')}</p>` : ''}`;
-  return `<div class="battle plan side-${p}"><div class="field">${board(s, p, { ownMarks, foeMarks, ghosts, sel: c.uid })}</div>
-  <section class="panel"><h2>Turn ${s.turn}. ${G.cpu ? 'Give' : `${P(p)}, give`} your orders</h2>
-    <div class="tabs">${mine.map(a => `<button type="button" data-act="sel" data-uid="${a.uid}" data-k="tab-${a.uid}" aria-pressed="${a.uid === c.uid}" class="${a.uid === c.uid ? 'on' : ''}">${icon(a.id)}<span><b>${E.nameOf(a)}</b><span>${summary(a)}</span></span></button>`).join('')}</div>
-    ${E.isSpent(c) ? `<div class="moves spent"><button type="button" class="mv ${mv?.flat ? 'on' : ''}" data-act="move" data-id="suffer" data-k="m-suffer" aria-pressed="${!!mv?.flat}" ${o.switchTo ? 'disabled' : ''}>${moveBody(MOVES.suffer, `${E.nameOf(c)} has no charges left`, s)}</button></div>` : `<div class="moves">${c.moves.map(id => {
-      const m = MOVES[id], left = E.cooldownLeft(s, c, id), cur = E.isCursed(s, c, id);
-      const note = c.charges[id] <= 0 ? 'No charges left' : cur ? 'Locked by Curse' : left ? `Ready in ${left} turn${left > 1 ? 's' : ''}` : '';
-      return `<button type="button" class="mv ${mv === m ? 'on' : ''}" data-act="move" data-id="${id}" data-k="m-${id}" aria-pressed="${mv === m}" ${note || o.switchTo ? 'disabled' : ''}>${moveBody(m, note, s, c.charges[id])}</button>`;
-    }).join('')}</div>`}
-    <div class="aimbox">${info}</div>
-    <div class="actions">${canSwap ? `<button type="button" data-act="swap" data-k="swap" class="alt ${o.step === ally.pos ? 'on' : ''}" aria-label="Swap places with ${E.nameOf(ally)}">${icon('swap')}<span>Swap<br>places</span></button>` : ''}
-      ${res.map(r => `<button type="button" data-act="switch" data-uid="${r.uid}" data-k="sw-${r.uid}" class="alt ${o.switchTo === r.uid ? 'on' : ''}" aria-label="Switch to ${E.nameOf(r)}, ${r.hp} HP" ${ally && G.orders[p][ally.uid]?.switchTo === r.uid ? 'disabled' : ''}>${icon(r.id)}<span>Switch<br>${r.hp} HP</span></button>`).join('')}
-      <button type="button" class="main" data-act="lock" data-k="lock">Lock in</button></div></section></div>`;
-}
-
-/* ---------- other screens ---------- */
-const passScreen = () => `<div class="pass side-${G.p}"><h2>Pass the device to ${P(G.p)}</h2><p>${G.passText}</p>
-  <button type="button" class="main" data-act="go" data-k="go">I'm ${P(G.p)}</button>
-  <label><input type="checkbox" data-act="skip" ${skipPass ? 'checked' : ''}> Skip these screens (for testing alone)</label></div>`;
-
-// The turn order bar. Upcoming moves stay hidden until they happen.
-function orderBar() {
-  const i = G.at, cur = G.order.findLastIndex(o => o.at != null && o.at <= i);
-  let n = 0;
-  return G.order.map((o, k) => {
-    const koAt = o.uid ? G.events.findIndex(e => e.kind === 'ko' && e.uid === o.uid) : -1;
-    const out = o.at == null && (koAt < 0 ? i >= G.events.length - 1 : koAt <= i);
-    const state = k === cur ? 'now' : out ? 'out' : k < cur ? 'past' : 'next';
-    if (o.phase === 'step') return `<li class="ord both ${state}"><span class="o-ic">${icon('boot')}</span><b>Steps</b><span>${o.who.length} creature${o.who.length > 1 ? 's' : ''}</span></li>`;
-    if (o.phase === 'end') return `<li class="ord both ${state}"><span class="o-ic">${icon('Fire')}</span><b>End of turn</b><span>Effects</span></li>`;
-    n++;
-    const label = out ? (koAt >= 0 ? 'Knocked out' : 'Did not act') : state === 'next' ? (o.phase === 'move' ? `Speed ${o.speed}` : o.phase === 'switch' ? 'Switch' : 'Goes first') : o.phase === 'switch' ? `To ${CREATURES[o.into].name}` : MOVES[o.move].name;
-    return `<li class="ord s${o.owner} ${state}" ${state === 'now' ? 'aria-current="step"' : ''}><span class="num n${o.owner}">${n}</span><span class="o-ic">${icon(o.id)}</span><b>${CREATURES[o.id].name}</b><span>${label}</span></li>`;
-  }).join('');
-}
-function orderNumbers() {
-  const out = {}; let n = 0;
-  for (const o of G.order) if (o.uid) { n++; out[o.uid] = { n, done: o.at != null && (o.at < G.at || (o.at === G.at && G.stage === 'done')) }; }
+const legalOrders = () => { const m = fieldNow(), act = {}; for (const [uid, a] of Object.entries(G.draft.act)) { const u = E.get(m, uid); if (a && u && u.lane != null && E.canAct(u) && !u.lead && !E.readyError(m, u, a.kind) && !E.targetError(m, u, E.moveOf(u, a.kind), a.target)) act[uid] = a; } return { place: G.draft.place, swap: G.draft.swap, act }; };
+// Plays the turn in secret with no luck, to show what the orders would do.
+function forecast() {
+  const o = legalOrders(), out = {};
+  for (const [uid, a] of Object.entries(o.act)) if (E.moveOf(E.get(G.state, uid), a.kind).aim === 'random3') delete o.act[uid];
+  const r = E.resolveTurn({ ...G.state, dry: true }, o); if (r.error) return out;
+  for (const e of r.events) if (e.kind === 'hit') for (const d of e.dmg) { const c = (out[d.uid] ||= { amount: 0, mult: 1 }); c.amount += d.amount; c.mult = d.mult !== 1 ? d.mult : c.mult; c.spot ||= d.spot; c.broke ||= d.broke; const u = e.view.units.find(x => x.uid === d.uid); c.ko = u.hp <= 0; }
   return out;
 }
-const shownView = () => (G.stage === 'done' && G.events[G.at] ? G.events[G.at].view : prevView());
-const prevView = () => (G.at > 0 ? G.events[G.at - 1].view : G.before);
-const playScreen = () => `<div class="playback"><ol class="order" id="p-order" aria-label="Turn order"></ol><div class="battle"><div class="field"><p class="caption" id="p-now"></p><div id="p-board"></div></div>
-  <section class="panel"><h2 class="turn">${G.playTitle}</h2><div class="btns controls" id="p-ctl"></div><ol class="log" id="p-log"></ol></section></div></div>`;
-// Redraws only the parts that changed, so buttons stay put while things move.
-function patch(id, html) { const el = $('#' + id); if (el && el._html !== html) { const k = document.activeElement?.dataset?.k; el._html = html; el.innerHTML = html; if (k && el.querySelector(`[data-k="${k}"]`)) el.querySelector(`[data-k="${k}"]`).focus({ preventScroll: true }); return true; } }
-function drawControls() {
-  const last = G.stage === 'done' && G.at >= G.events.length - 1;
-  patch('p-ctl', last ? `<button type="button" class="main" data-act="done" data-k="adv">${G.state.phase === 'over' ? 'See the result' : 'Continue'}</button>`
-    : `<button type="button" class="main" data-act="next" data-k="adv">Next</button><button type="button" data-act="auto" data-k="auto">${G.auto ? 'Pause' : 'Play'}</button><button type="button" data-act="fast" data-k="fast" aria-pressed="${fast}" class="${fast ? 'on' : ''}">Fast</button><button type="button" data-act="end" data-k="end">Skip to end</button>`);
+const actOrder = (s, p) => { const o = {}; let n = 0; for (const l of LANES) { const u = E.inLane(s, p, l).find(x => !x.lead); if (u && !E.dataOf(u).boss) o[u.uid] = ++n; } return o; };
+const aimWord = { pick: 'Tap an enemy lane to aim.', ally: 'Tap the ally to strengthen.', maze: 'Tap up to 2 open enemy lanes.' };
+
+function planParts() {
+  const s = G.state, p = side(), m = fieldNow(), us = E.active(m, p).sort((a, b) => a.lane - b.lane || (a.lead ? 1 : -1));
+  if (!us.some(u => u.uid === G.sel)) G.sel = (us.find(E.canAct) || us[0]).uid;
+  const u = E.get(m, G.sel), d = CREATURES[u.id], a = G.draft.act[u.uid], mv = a && d[a.kind], lead = u.lead && E.get(m, u.lead), mates = E.partners(m, u);
+  const body = E.get(s, standIn(u.uid)), marks = {}, foe = 1 - p;
+  for (const l of LANES) if (!E.inLane(m, p, l).length && E.canReach(s, body, l) && (l !== spot(body).lane)) marks[`${p}-${l}`] = { cls: 'canstep' };
+  const doer = lead || u, act = lead ? { kind: 'basic' } : a, dm = act && E.moveOf(doer, act.kind);
+  let lanes = [];
+  if (dm && E.canAct(doer)) {
+    lanes = dm.aim === 'random3' ? [] : dm.aim === 'maze' ? act.target || [] : dm.power ? E.aimLanes(doer, dm, act.target) : [];
+    if (dm.aim === 'pick' || dm.aim === 'maze') for (const l of LANES) if (dm.aim === 'pick' || !E.inLane(m, foe, l).length) marks[`${foe}-${l}`] = { cls: 'pickable' };
+    if (dm.aim === 'ally') for (const x of us) marks[`${p}-${x.lane}`] = { cls: act.target === x.uid ? 'aim aim-Sky' : 'pickable' };
+    for (const l of lanes) marks[`${foe}-${l}`] = { cls: `aim aim-${d.type}`, badge: dm.aim === 'maze' ? 'Wall' : '' };
+  }
+  const lines = lanes.map(l => `<path style="stroke:var(--${E.dataOf(doer).type})" d="M${doer.lane * 20 + 10} 100L${l * 20 + 10} 0"/>`).join('');
+  return { s, p, m, us, u, d, a, mv, lead, mates, marks, lines, body, cast: forecast() };
 }
-// Longest messages step down in size until they fit the space kept for them.
-function fitText(sel) {
-  const el = $(sel); if (!el || !document.body.classList.contains('fit')) return;
-  el.style.fontSize = '';
-  let px = parseFloat(getComputedStyle(el).fontSize);
-  const h = el.clientHeight, max = el.style.height; el.style.height = `${el.offsetHeight}px`;
-  while (px > 11 && el.scrollHeight > h + 1) el.style.fontSize = `${--px}px`;
-  el.style.height = max;
+const planBoard = x => board({ ...x.m, intent: x.s.intent }, { marks: x.marks, cast: x.cast, sel: x.u.uid, order: actOrder(x.m, x.p), lines: x.p === topSide() ? x.lines.replace(/100L(\S+) 0/g, '0L$1 100') : x.lines, top: topSide() });
+function planPanel(x) {
+  const { s, p, m, us, u, d, a, mv, lead, mates } = x, able = E.canAct(u), res = E.reserve(s, p)[0], body = x.body;
+  const doing = y => { const z = G.draft.act[y.uid]; return y.broken ? 'Broken' : y.fx.stone ? 'Stone' : y.lead ? `With ${E.nameOf(E.get(m, y.lead))}` : E.partners(m, y).length ? 'Joint attack' : z ? CREATURES[y.id][z.kind].name : 'No orders yet'; };
+  const joinable = able && !mates.length && !lead && u.uid === body.uid ? us.filter(y => { if (y === u || y.lead || y.uid !== standIn(y.uid)) return false; const n = placed(); n[u.uid] = { lane: spot(E.get(s, y.uid)).lane, lead: y.uid }; return !E.placeError(s, p, n); }) : [];
+  const note = k => { const e = E.readyError(m, u, k); return e; };
+  let info;
+  if (G.msg) info = `<p class="err" role="alert">${G.msg}</p>`;
+  else if (!able) info = `<p class="do">${E.nameOf(u)} ${u.broken ? 'is broken' : 'is stone'} and cannot act or move this turn.</p>`;
+  else if (lead || mates.length) {
+    const L = lead || u, j = E.jointOf(m, L);
+    info = `<p class="do">${j.members.map(E.nameOf).join(' and ')} attack together from lane ${L.lane + 1}, using ${E.nameOf(L)}'s arrows and ${E.statOf(L) === 'p' ? 'physical' : 'special'} attack.</p><p>${j.syn ? `<b>${j.syn.name}!</b> 25% stronger, and ${E.nameOf(L)} and ${E.nameOf(j.mate)} strike as both ${E.dataOf(L).type} and ${E.dataOf(j.mate).type}. ${j.syn.text}` : `They stay together until you split them. Enemy hits on this lane hit ${j.members.length > 2 ? 'all of them' : 'both'}.`}</p>`;
+  } else if (mv) info = `<p class="do">${mv.name}. ${a.target == null && aimWord[mv.aim] || moveFacts(mv)}</p><p>${mv.text || `${E.statOf(u) === 'p' ? 'Physical' : 'Special'} ${d.type} attack.`}</p>`;
+  else info = `<p class="do">Pick a move for ${E.nameOf(u)}, or tap a dashed lane to move it.</p>`;
+  if (able && !lead && u.fx.rooted) info += '<p>Held: it cannot change lanes this turn.</p>';
+  info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li><b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}. Tap any creature on the board to read about it.</p></div>`;
+  const waiting = us.filter(y => E.canAct(y) && !y.lead && !legalOrders().act[y.uid]).length;
+  return `<h2>Round ${s.round}. ${two() ? `${sideName(p)}'s turn` : 'Your turn'}</h2>
+    <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${E.nameOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
+    <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.power ? `${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
+    <div class="aimbox">${info}</div>
+    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split">${icon('split')}<span>Split off</span></button>` : ''}${joinable.map(y => { const sy = synergyOf(d.type, E.dataOf(y).type); return `<button type="button" class="alt ${sy ? 'syn' : ''}" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}">${icon('join')}<span>Join ${E.nameOf(y)}${sy ? '<br>Synergy' : ''}</span></button>`; }).join('')}
+      ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}>${icon('swap')}<span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap in ${s.swapCd[p]} turn${s.swapCd[p] > 1 ? 's' : ''}` : `Swap in<br>${E.nameOf(res)}`}</span></button>` : ''}
+      <button type="button" class="main" data-act="lock" data-k="lock">${waiting && waiting < us.length ? `End turn<small>${waiting} without orders</small>` : 'End turn'}</button></div>`;
+}
+
+/* ---------- the battle screen: planning, playback, waiting and the result share one layout ---------- */
+const battleShell = () => `<div class="battle" id="battle"><div class="field"><p class="caption" id="b-cap" hidden></p><div id="b-board"></div></div><section class="panel" id="b-panel"></section></div>`;
+function patch(id, html) { const el = $('#' + id); if (!el || el._html === html) return false; const k = document.activeElement?.dataset?.k; el._html = html; el.innerHTML = html; if (k) el.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true }); return true; }
+// Long messages step down in size until they fit the space kept for them.
+function fitCaption() {
+  const el = $('#b-cap'); el.style.cssText = ''; if (el.hidden) return;
+  const max = el.clientHeight; let px = parseFloat(getComputedStyle(el).fontSize);
+  el.style.height = `${max}px`; while (px > 10 && el.scrollHeight > max + 1) el.style.fontSize = `${px -= .5}px`;
+  if (!el.style.fontSize) el.style.cssText = '';
+}
+const shownView = () => (G.stage === 'done' && G.events[G.at] ? G.events[G.at].view : G.at > 0 ? G.events[G.at - 1].view : G.before);
+const unitsAt = () => (G.events[G.at]?.view.units || G.state.units);
+function orderBar() {
+  const p = G.before.active, e = G.events, rows = [];
+  e.forEach((x, i) => { if (x.actor && (x.move || x.joint || x.kind === 'skip' || x.kind === 'support') && !rows.some(r => r.uid === x.actor)) rows.push({ uid: x.actor, i, ev: x }); });
+  const cur = rows.findLastIndex(r => r.i <= G.at);
+  return rows.map((r, k) => { const u = r.ev.view.units.find(x => x.uid === r.uid), name = r.ev.joint ? (r.ev.syn || 'Joint attack') : r.ev.move && r.ev.move !== 'boss' ? CREATURES[u.id][r.ev.move.split('.')[1]].name : r.ev.kind === 'skip' ? 'Cannot act' : plain(r.ev.text).match(/(?:uses|winding up) ([^.]+)/)?.[1] || ''; return `<li class="ord s${p} ${k === cur ? 'now' : k < cur ? 'past' : ''}"><span class="num n${p}">${k + 1}</span>${(r.ev.joint || [r.uid]).map(id => icon(r.ev.view.units.find(x => x.uid === id).id)).join('')}<span>${k <= cur ? name : E.nameOf(u)}</span></li>`; }).join('');
 }
 function drawPlay() {
-  const i = G.at, e = G.events[i], done = G.stage === 'done';
-  let marks = {}, order = G.order.length ? orderBar() : '';
-  if (e?.tiles && (done || e.move)) {
-    marks = Object.fromEntries(e.tiles.map(q => [q, { cls: `lit lit-${e.kind} ${e.element ? 'aim-' + e.element : ''}` }]));
-    if (done && e.move && MOVES[e.move].power && !e.damage?.length) marks[e.tiles[0]].badge = 'Miss';
-  }
-  patch('p-order', order); $('#p-order').hidden = !order;
-  // While a move is in the air, name it but keep the outcome quiet.
-  patch('p-now', e ? (done || !e.move ? say(e.text) : say(e.text).match(/^.*?\./)[0]) : 'Both sides held their ground.');
-  fitText('.caption');
-  const b = $('#p-board'); b._html = null;
-  patch('p-board', board(done || !e ? (e ? e.view : G.before) : prevView(), 0, { ownMarks: e?.side === 0 ? marks : {}, foeMarks: e?.side === 1 ? marks : {}, damage: done ? e?.damage || [] : [], actor: e?.actor, act: 'peek', nums: orderNumbers() }));
-  drawControls();
-  const shown = G.events.slice(0, done ? i + 1 : i);
-  if (patch('p-log', shown.map((x, n) => `<li class="${n === shown.length - 1 ? 'cur' : ''}">${say(x.text)}</li>`).join(''))) { const l = $('#p-log'); l.scrollTop = l.scrollHeight; }
+  const e = G.events[G.at], done = G.stage === 'done', marks = {};
+  if (e?.tiles && (done || e.move || e.joint)) for (const t of e.tiles) marks[`${t.side}-${t.lane}`] = { cls: `lit ${e.type || e.types ? 'aim-' + (e.type || e.types[0]) : ''}`, badge: done && e.kind === 'hit' && !e.dmg.length ? 'Miss' : '' };
+  const text = e ? say(e.text, e.view.units) : '', cap1 = done || !(e?.move || e?.joint) ? text : (text.match(/^.*?[.!](?: |$)/)?.[0] || text);
+  $('#b-cap').hidden = false; if (patch('b-cap', cap1)) fitCaption();
+  const v = shownView(), b = $('#b-board'); b._html = null;
+  patch('b-board', board({ ...v }, { marks, dmg: done ? e?.dmg || [] : [], actor: e?.actor, act: 'peek', top: topSide() }));
+  const shown = G.events.slice(0, done ? G.at + 1 : G.at);
+  if (!$('#b-panel .controls')) { $('#b-panel')._html = null; patch('b-panel', `<h2>${G.playTitle}</h2><ol class="order" id="p-order"></ol><ol class="log" id="p-log"></ol><div class="controls" id="p-ctl"></div>`); }
+  patch('p-order', orderBar());
+  patch('p-ctl', `<button type="button" data-act="auto" data-k="auto">${auto ? 'Pause' : 'Play'}</button><button type="button" data-act="next" data-k="next">Next</button><button type="button" data-act="fast" data-k="fast" class="${fast ? 'on' : ''}" aria-pressed="${fast}">Fast</button><button type="button" data-act="end" data-k="end">Skip</button>`);
+  if (patch('p-log', shown.map((x, n) => `<li class="${n === shown.length - 1 ? 'cur' : ''}">${say(x.text, x.view.units)}</li>`).join(''))) { const l = $('#p-log'); l.scrollTop = l.scrollHeight; }
 }
 async function playFrom(i) {
-  const me = ++playing, ok = () => me === playing && G.screen === 'play';
+  const me = ++playing, ok = () => me === playing && G.screen === 'battle' && G.phase === 'play';
   const pause = async ms => { await new Promise(r => setTimeout(r, fast ? ms / 2 : ms)); while (ok() && dlg.open) await new Promise(r => setTimeout(r, 150)); };
-  for (; ok(); i++) {
+  for (; ok() && i < G.events.length; i++) {
     G.at = i; G.stage = 'act';
-    const e = G.events[i], prev = prevView();
-    const mk = () => makeStage($('#p-board .board'), { speed: fast ? 2 : 1, alive: ok });
-    if (e && !calm.matches) {
-      drawPlay();
-      const S = mk();
-      await pause(e.move ? 380 : 120);
+    const e = G.events[i], prev = i > 0 ? G.events[i - 1].view : G.before;
+    const mk = () => makeStage($('#b-board .board'), { speed: fast ? 2 : 1, alive: ok });
+    if (!calm.matches) {
+      drawPlay(); const S = mk(); await pause(e.move || e.joint ? 330 : 90);
       // A broken animation must never stop the battle.
       try { if (ok()) await animateEvent(S, e, prev); } catch (x) { console.error(x); }
       if (!ok()) return;
     }
-    G.stage = 'done'; drawPlay(); announce();
-    if (e && !calm.matches) react(mk(), e, prev);
-    if (i >= G.events.length - 1) return;
-    await pause(calm.matches ? 1900 : e.damage?.length ? 1150 : 850);
-    if (!ok() || !G.auto) return;
+    G.stage = 'done'; drawPlay(); $('#live').textContent = plain(say(e.text, e.view.units));
+    if (!calm.matches) react(mk(), e, prev);
+    await pause(calm.matches ? 1700 : e.dmg.length ? 1050 : e.kind === 'step' ? 420 : 760);
+    if (!ok()) return;
+    if (!auto && i < G.events.length - 1) return;
   }
+  if (ok()) next();
 }
-function replaceScreen() {
-  const s = G.state, p = G.p, need = s.pending[p], picks = G.picks[p];
-  return `<div class="battle side-${p}"><div class="field">${board(s, p, { act: 'peek' })}</div><section class="panel"><h2>${G.cpu ? 'Send' : `${P(p)}, send`} in ${need.length > 1 ? 'two creatures' : 'a creature'}</h2>
-  <p class="hint">${need.length > picks.length ? `Choose who takes the ${squareName(need[picks.length])} square.` : 'Ready to go.'}</p>
-  <div class="btns">${E.reserve(s, p).map(r => `<button type="button" data-act="pickin" data-uid="${r.uid}" data-k="r-${r.uid}" class="${picks.includes(r.uid) ? 'on' : ''}">${icon(r.id)}${E.nameOf(r)}, ${r.hp} HP</button>`).join('')}</div>
-  <button type="button" class="main wide" data-act="sendin" data-k="sendin" ${picks.length === need.length ? '' : 'disabled'}>Send in</button></section></div>`;
+function waitPanel() { const o = net?.view?.players[1 - G.me]; return `<h2>Round ${G.state.round}. Opponent's turn</h2><p class="do">${o?.here ? 'Your opponent is planning.' : 'Your opponent has lost connection. The battle continues when they come back.'}</p><h3>Last turn</h3><ol class="log">${lastLog()}</ol>`; }
+const lastLog = () => { const i = G.log.findLastIndex(x => x.turn); return G.log.slice(i + 1).map(x => `<li>${x.text}</li>`).join(''); };
+function overPanel() {
+  const s = G.state, w = s.winner, all = s.units.filter(u => u.owner === G.me || !s.waves), top = Math.max(...all.map(u => u.st.dealt));
+  const title = w === 'draw' ? 'It ends in a draw' : two() ? `${sideName(w)} wins` : w === G.me ? (s.waves ? 'You cleared every wave' : 'You win') : s.waves ? `You reached ${s.waves > 3 ? 'boss' : 'wave'} ${s.wave} of ${s.waves}` : 'You lose';
+  const mine = net?.view?.players[G.me].rematch;
+  return `<h2>${w === G.me || two() && w !== 'draw' ? icon('trophy') + ' ' : ''}${title}</h2><p>The battle lasted ${s.round} rounds.</p>
+  <div class="tablewrap"><table class="results"><thead><tr><th>Creature</th><th>Damage</th><th>Taken</th><th>Healed</th><th>Breaks</th><th>KOs</th></tr></thead><tbody>${all.map(u => `<tr class="${u.st.dealt === top ? 'best' : ''}"><th class="t${u.owner}">${icon(u.id)} ${E.nameOf(u)}</th><td>${u.st.dealt}</td><td>${u.st.taken}</td><td>${u.st.healed}</td><td>${u.st.broke}</td><td>${u.st.kos}</td></tr>`).join('')}</tbody></table></div>
+  <div class="btns"><button type="button" class="main" data-act="rematch" data-k="rematch" ${mine ? 'disabled' : ''}>${mine ? 'Waiting for your opponent' : 'Rematch'}</button><button type="button" data-act="newteam" data-k="newteam">Change teams</button><button type="button" data-act="log" data-k="log">Battle log</button></div>`;
 }
-function overScreen() {
-  const s = G.state, w = s.winner;
-  return `<div class="battle ${w === 'draw' ? '' : 'side-' + w}"><div class="field">${board(s, w === 1 ? 1 : 0, { act: 'peek' })}</div><section class="panel"><h2>${w === 'draw' ? 'It ends in a draw' : G.cpu && w === 0 ? 'You win' : `${G.cpu ? 'The CPU' : P(w)} wins`}</h2>
-  <p>The battle lasted ${s.turn} turn${s.turn > 1 ? 's' : ''}.</p>
-  <div class="btns"><button type="button" class="main" data-act="rematch" data-k="rematch">Rematch with the same teams</button><button type="button" data-act="restart" data-k="new">Choose new teams</button></div>
-  <h3>Battle log</h3><ol class="log full">${G.log.map(x => x.turn ? `<li class="turn">Turn ${x.turn}</li>` : `<li>${say(x.text)}</li>`).join('')}</ol></section></div>`;
+function drawBattle() {
+  if (!$('#battle')) app.innerHTML = battleShell();
+  const bt = $('#battle'); bt.className = `battle ph-${G.phase} side-${two() ? (G.phase === 'play' ? G.before.active : G.state.active) : G.me}`;
+  if (G.phase === 'play') return drawPlay();
+  $('#b-cap').hidden = G.phase !== 'plan' && G.phase !== 'wait'; const b = $('#b-board'); b._html = null;
+  if (G.phase === 'plan') { const x = planParts(); patch('b-cap', planCaption(x)); fitCaption(); patch('b-board', planBoard(x)); patch('b-panel', planPanel(x)); }
+  else { if (G.phase === 'wait') patch('b-cap', 'You can tap any creature to read about it.'); patch('b-board', board(G.state, { act: 'peek', top: topSide() })); patch('b-panel', G.phase === 'wait' ? waitPanel() : overPanel()); }
 }
+function planCaption(x) {
+  const it = x.s.intent; if (it) return `${it.name}: ${bossMove(it)}${it.kind === 'cols' ? ` Aimed at lane${it.lanes.length > 1 ? 's' : ''} ${it.lanes.map(l => l + 1).join(', ')}.` : ''}`;
+  const hits = Object.entries(x.cast); if (hits.length) return `This turn should do ${hits.reduce((n, [, c]) => n + c.amount, 0)} damage before critical hits${hits.some(([, c]) => c.broke) ? ' and break an enemy' : ''}${hits.some(([, c]) => c.ko) ? ', with a knockout' : ''}.`;
+  return 'Creatures act in order from lane 1 to lane 5.';
+}
+
+/* ---------- running a battle ---------- */
+function startBattle() {
+  const seed = (Math.random() * 2 ** 31) | 0, mode = ['waves', 'rush'].includes(G.mode) ? G.mode : 'duel';
+  if (G.mode === 'cpu') G.teams[1] = randomTeam();
+  G.state = E.createBattle({ teams: [G.teams[0], mode === 'duel' ? G.teams[1] : null], seed, mode, difficulty: level });
+  enterBattle();
+}
+function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; next(true); }
+function takeTurn(orders) {
+  const before = G.state, r = E.resolveTurn(before, orders);
+  if (r.error) { G.msg = r.error; return render(); }
+  play(before, r.events, r.state);
+}
+function play(before, events, after) {
+  G.before = before; G.events = events; G.state = after; G.at = 0; G.stage = 'act'; G.draft = newDraft(); G.msg = '';
+  G.playTitle = `Round ${before.round}. ${two() ? sideName(before.active) + "'s turn" : before.active === G.me ? 'Your turn' : (E.active(before, 1).some(u => E.dataOf(u).boss) ? "The boss's turn" : `${sideName(before.active)}'s turn`)}`;
+  G.log.push({ turn: true, text: G.playTitle }, ...events.map(e => ({ text: say(e.text, e.view.units) })));
+  if (!events.length) return next();
+  G.phase = 'play'; $('#b-panel') && ($('#b-panel')._html = null, $('#b-panel').innerHTML = ''); render(); playFrom(0);
+}
+// Decides what comes after a turn has been shown.
+function next() {
+  playing++;
+  if (net?.queued) { const v = net.queued; net.queued = null; return showOnline(v); }
+  const s = G.state;
+  if (s.phase === 'over') { G.phase = 'over'; return render(); }
+  if (G.mode === 'online') { G.phase = s.active === G.me ? 'plan' : 'wait'; return render(); }
+  if (!two() && s.active !== G.me) {
+    const me = playing; G.phase = 'wait2';
+    if (!$('#battle')) { G.phase = 'plan'; G.draft = newDraft(); drawIdle(); }
+    return setTimeout(() => { if (me === playing && G.screen === 'battle') takeTurn(E.active(s, s.active).some(u => E.dataOf(u).boss) ? {} : botOrders(s, level)); }, calm.matches ? 50 : 350);
+  }
+  G.phase = 'plan'; G.sel = null; render();
+}
+function drawIdle() { app.innerHTML = battleShell(); document.body.classList.add('fit'); patch('b-board', board(G.state, { act: 'peek', top: topSide() })); patch('b-panel', '<h2>The enemy goes first</h2>'); $('#restart').hidden = false; G.phase = 'wait2'; }
+
+/* ---------- online ---------- */
+async function call(fn, body = {}) {
+  let r; try { r = await fetch(`api/${fn}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(net ? { code: net.code, token: net.token } : {}), ...body }) }); } catch { throw new Error('Cannot reach the server. Check your connection and try again.'); }
+  const x = await r.json().catch(() => ({ error: 'The server sent something unexpected. Try again.' })); if (!r.ok) throw Object.assign(new Error(x.error), { status: r.status }); return x;
+}
+function connect(seat) {
+  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', me: seat.side, p: seat.side, screen: 'setup' };
+  store.set('seat', seat, 'sessionStorage'); if (location.hash) history.replaceState(null, '', location.pathname);
+  openStream(); render();
+}
+// The browser reconnects by itself after a short drop. If it gives up, ask the server whether the room still exists.
+function openStream() {
+  const es = net.es = new EventSource(`api/stream?code=${net.code}&token=${encodeURIComponent(net.token)}`);
+  es.onmessage = m => onView(JSON.parse(m.data));
+  es.onerror = () => { if (es.readyState !== EventSource.CLOSED) return; setTimeout(async () => { if (net?.es !== es) return; try { await call('check'); openStream(); } catch (e) { if (e.status && e.status < 500) { leave(); G.msg = e.message; render(); } else if (net?.es === es) es.onerror(); } }, 1500); };
+}
+function onView(v) {
+  if (!net) return; const first = net.view == null; net.view = v;
+  if (!v.state) { net.seq = v.seq; if (G.screen === 'battle') { G.screen = 'setup'; playing++; } if (first && v.myTeam) G.teams[G.p] = v.myTeam; G.screen = v.myTeam ? 'waiting' : 'setup'; return render(); }
+  if (v.seq === net.seq) { if (G.screen === 'battle' && ['wait', 'over'].includes(G.phase)) render(); return; }
+  if (first && v.state.turn > 1) { net.seq = v.seq; G.state = v.state; return enterBattle(); }
+  if (G.screen === 'battle' && G.phase === 'play') { net.queued = v; return; }
+  showOnline(v);
+}
+function showOnline(v) {
+  net.seq = v.seq;
+  if (!v.before) { G.state = v.state; return enterBattle(); }
+  if (G.screen !== 'battle') { G.screen = 'battle'; app.innerHTML = ''; }
+  play(v.before, v.events, v.state);
+}
+function leave() { net?.es.close(); net = null; store.set('seat', null, 'sessionStorage'); playing++; G = fresh(); }
 
 /* ---------- dialogs ---------- */
-function openDialog(html) { dlg.innerHTML = `<button type="button" class="quiet close" data-act="close">Close</button>${html}`; dlg.showModal(); dlg.scrollTop = 0; }
-function infoDialog(uid) {
-  const s = G.screen === 'play' ? { ...G.state, ...shownView() } : G.state;
-  const c = E.get(s, uid), d = CREATURES[c.id];
-  const viewer = G.cpu ? 0 : ['plan', 'replace'].includes(G.screen) ? G.p : null, own = viewer === c.owner;
-  const list = own ? c.moves : d.moves, a = E.affinityOf(s, c);
-  openDialog(`<div class="detail-head">${icon(c.id, 'big')}<div><h2>${d.name}</h2><p>${whose(c.owner)} creature. ${c.ko ? 'Knocked out' : `${c.hp} of ${c.max} HP`}</p></div></div>
-    ${fxList(s, c).length ? `<h3>Current effects</h3><ul>${fxList(s, c).map(k => { const f = c.fx[k], n = f.until - s.turn + 1; return `<li><b>${E.FX_TEXT[k].name}.</b> ${E.FX_TEXT[k].text}${k === 'curse' ? ` (${MOVES[f.move].name})` : ''}. ${n} turn${n > 1 ? 's' : ''} left.</li>`; }).join('')}</ul>` : ''}
-    <p>Speed now ${E.speedOf(s, c)}. Defense now ${E.defenseOf(s, c)}.${c.id === 'dragon' ? ` Hoard bonus ${c.hoard * 10}%.` : ''}${c.id === 'hydra' ? ` Two More Heads bonus ${Math.round(E.hydraBonus(c) * 100)}%.` : ''}${c.clay ? ' Living Clay is ready.' : ''}${a.resist !== d.resist || a.weak !== d.weak ? ` Camouflage: resists ${a.resist}, weak to ${a.weak}.` : ''}</p>
-    ${statBlock(d)}
-    <h3>${own ? 'Equipped moves' : 'Possible moves'}</h3>${own ? '' : '<p class="hint">You learn which 4 are equipped as they get used.</p>'}
-    <div class="moves">${list.map(id => `<div class="mv ${!own && c.used.includes(id) ? 'on' : ''}">${moveBody(MOVES[id], !own && c.used.includes(id) ? `Seen. ${cdText(MOVES[id])}` : '', null, own || c.used.includes(id) ? c.charges[id] : null)}<span class="mv-text">${MOVES[id].text}</span></div>`).join('')}</div>`);
+function openDialog(html) { dlg.innerHTML = `<button type="button" class="quiet close" data-act="close">Close</button>${html}`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
+function infoDialog(uids, s) {
+  openDialog(uids.map(id => { const c = E.get(s, id), d = E.dataOf(c); return `<div class="detail-head">${icon(c.id, 'big')}<div><h2>${d.name}</h2><p>${cap(label(c))}. ${c.ko ? 'Knocked out.' : `${c.hp} of ${c.max} HP.${d.boss ? '' : ` Special ${Math.round(c.charge)}% charged.`} Break bar ${c.brk} of ${d.brk}.`}</p></div></div>
+    ${fxList(c).length ? `<ul class="fxs">${fxList(c).map(k => `<li><b>${E.FX_TEXT[k][0]}</b>, ${c.fx[k].left} turn${c.fx[k].left > 1 ? 's' : ''}. ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}${d.boss ? '' : KINDS.slice(1).map(k => (c.cd[k] ? `<p>${d[k].name} is ready in ${c.cd[k]} turn${c.cd[k] > 1 ? 's' : ''}.</p>` : '')).join('')}${sheet(d)}`; }).join('<hr>'));
 }
+function laneDialog(s, p, l) { const t = s.tiles[p][l]; openDialog(`<h2>Lane ${l + 1}</h2>${Object.keys(t).map(k => `<p>${E.LANE_TEXT[k]} ${t[k].left} turn${t[k].left > 1 ? 's' : ''} left.${t[k].hell ? ' This is hell fire, which water and ice cannot put out.' : ''}</p>`).join('') || '<p>Nothing here.</p>'}`); }
 const rulesDialog = () => openDialog(`<h2>How to play</h2>
-  <p>Each player brings 4 creatures: 2 on the grid and 2 in reserve. Knock out all 4 enemies to win.</p>
-  <h3>Each turn</h3><p>Both players give orders in secret. Each creature can step one square, then either use one move or switch with a reserve.</p>
-  <ol><li>Moves marked "Goes first" happen first.</li><li>Creatures step.</li><li>Switches happen. The reserve arrives on the square its teammate just stepped to.</li><li>All other moves happen, fastest creature first.</li><li>Burns and burning squares deal damage.</li></ol>
-  <h3>Charges</h3><p>Each move can only be used a set number of times per match, shown under its shape. Strong moves and healing get fewer. Charges never come back.</p>
-  <p>When a creature has no charges left on any of its 4 moves, all it can do is <b>Suffer</b>: ${RULES.sufferDamage} damage to a row, the same for every creature, at a cost of ${RULES.sufferCost * 100}% of its max HP each time. It can still step or switch.</p>
-  <h3>Aiming</h3><p>Attacks hit squares, not creatures. If nobody is standing there when the move lands, it misses.</p>
-  <p>Melee moves hit the enemy front row. They reach the back row only when the front row is empty.</p>
-  <h3>Damage</h3><p>Damage is the move's power times the user's stat for that element, divided by the target's Defense. Weak targets take ${RULES.weak}x and resistant targets take ${RULES.resist}x.</p>
-  <h3>Squares and effects</h3><ul><li><b>Burning square:</b> ${RULES.fireSquare} damage at the end of the turn.</li><li><b>Puddle:</b> puts out normal fire. Water moves do 25% more damage to a creature in it.</li><li><b>Blocked square:</b> creatures cannot move onto it unless they are Ascended.</li>
-  <li><b>Ice:</b> ending a turn on it gives frostbite, ${RULES.frostbite} damage that turn and the next. Fire melts it.</li><li><b>Bright light and darkness:</b> Light moves do 25% more when the user or target is in bright light. Dark moves do the same in darkness.</li>
-  <li><b>Burn:</b> ${RULES.burn} damage at the end of each turn.</li><li><b>Blind:</b> for the next 2 turns, moves used get +1 cooldown.</li><li><b>Shock:</b> for the next 2 turns, using a move costs ${RULES.shock} HP.</li></ul>
-  <p>Switching out clears every effect on a creature. Cooldowns keep running.</p>
-  <h3>One against one</h3><p>When each side is down to its last creature, one outer lane closes for both sides. The rest of the battle is fought on 2 by 2 grids.</p>`);
+  <p>Knock out all 4 enemy creatures. Each side has 3 on the field and 1 in reserve, spread over 5 lanes.</p>
+  <h3>Your turn</h3><p>Sides take turns. First move: any creature can go to any open lane. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
+  <h3>Attacks</h3><p>Each creature has a basic attack that follows its arrows, a skill with a cooldown, and a special. The special charges when the creature lands attacks, gets hit, or uses certain skills. Creatures attack with whichever is higher, physical or special attack, against the matching defense. Any attack has a 10% chance of a critical hit for 50% more damage.</p>
+  <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. When the studs run out the creature is broken. It takes 30% more damage and misses its next turn.</p>
+  <h3>Joint attacks</h3><p>A creature can join an ally in its lane. They attack together with the leader's arrows and the leader's kind of attack, physical or special. They stay together until you split them, and an enemy hit on that lane hits everyone in it. One arrow can lead 2 partners, two arrows can lead 1, three arrows cannot lead.</p>
+  <h3>Types and synergy</h3>${typeWheel()}<p>When a joint attack pairs two synergy types it does 25% more damage, and both creatures strike as both types.</p><ul>${Object.entries(SYNERGY).map(([k, x]) => `<li><b>${x.name}</b> (${k.replace('+', ' and ')}). ${x.text}</li>`).join('')}</ul>
+  <h3>Reserve</h3><p>The fourth creature comes in by itself when an ally falls. You can also swap it in on your turn, then not again for ${RULES.swapCd} turns.</p>
+  <h3>Ground effects</h3><ul>${['fire', 'ice', 'puddle', 'light', 'dark', 'block'].map(k => `<li>${E.LANE_TEXT[k]}</li>`).join('')}</ul>
+  <h3>Bosses</h3><p>A boss fills the middle 3 lanes and shows its next move. Striped lanes are where it will land, so move out. Breaking a boss while it winds up cancels the attack.</p>
+  <h3>Long battles</h3><p>In 4 against 4 battles, all damage grows by 10% each round after round ${RULES.duskRound}.</p>`);
 
-/* ---------- flow ---------- */
+/* ---------- drawing and input ---------- */
+const SCREENS = { home: homeScreen, dex: dexScreen, setup: setupScreen, lobby: lobbyScreen, waiting: waitScreen };
+let lastScreen = '';
 function render() {
-  const key = document.activeElement?.dataset?.k;
-  app.innerHTML = { home: homeScreen, setup: setupScreen, pass: passScreen, plan: planScreen, play: playScreen, replace: replaceScreen, over: overScreen }[G.screen]();
-  $('#restart').hidden = G.screen === 'home';
-  document.body.classList.toggle('fit', ['plan', 'play', 'replace', 'over'].includes(G.screen));
-  if (G.screen === 'play') drawPlay();
-  fitText('.aimbox');
-  if (key) document.querySelector(`[data-k="${key}"]`)?.focus({ preventScroll: true });
+  const fit = G.screen === 'battle';
+  document.body.classList.toggle('fit', fit); $('#restart').hidden = G.screen === 'home';
+  $('#restart').textContent = G.screen === 'dex' ? 'Back to menu' : 'Quit to menu';
+  if (fit) drawBattle();
+  else { const k = document.activeElement?.dataset?.k, y = scrollY; app.innerHTML = SCREENS[G.screen](); if (k) app.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true }); if (lastScreen !== G.screen) scrollTo(0, 0); else scrollTo(0, y); }
+  lastScreen = G.screen;
 }
-function go(screen, extra = {}) { Object.assign(G, { screen, msg: '' }, extra); render(); window.scrollTo(0, 0); }
-function pass(p, screen, passText) { if (skipPass || G.cpu) go(screen, { p }); else go('pass', { p, after: screen, passText }); }
-function startBattle() {
-  G.state = E.createBattle(G.teams); G.log = [];
-  newPlan();
-}
-function newPlan() { G.orders = [{}, {}]; G.sel = null; pass(0, 'plan', 'Your orders stay hidden until both players lock in.'); }
-function newReplace() {
-  G.picks = [[], G.cpu ? botReplacements(G.state, 1) : []];
-  if (G.cpu && !G.state.pending[0].length) return actions.sendin();
-  const p = G.state.pending[0].length ? 0 : 1;
-  pass(p, 'replace', 'One of your creatures was knocked out.');
-}
-function play(title, before, out) {
-  G.state = out.state; G.log.push({ turn: before.turn }, ...out.events.map(e => ({ text: e.text })));
-  if (before.phase === 'replace') G.log.splice(G.log.length - out.events.length - 1, 1);
-  G.events = out.events; G.order = out.timeline || []; G.at = 0; G.stage = 'act'; G.auto = true; G.before = before; G.playTitle = title;
-  go('play'); playFrom(0);
-}
-const announce = () => { $('#live').textContent = say(G.events[G.at]?.text || ''); };
+const goHome = () => { if (net) leave(); playing++; G = fresh(); render(); };
+const fillRandom = t => { while (t.length < TEAM_SIZE) { const pool = Object.keys(CREATURES).filter(id => !t.some(x => x.id === id)); addTo(t, pool[Math.floor(Math.random() * pool.length)]); } };
+function addTo(t, id) { const open = [2, 0, 4, 1, 3].find(l => !t.some(x => x.lane === l)); t.push({ id, lane: t.filter(x => x.lane != null).length < 3 ? open : null }); }
 
-function aimAt(q) {
-  const s0 = G.state, c0 = E.get(s0, G.sel), m0 = ord(c0.uid).move, k0 = m0 && aimKey(c0, MOVES[m0.id]);
-  aimOne(q, k0);
-  // Golem split in two: once the first body is aimed, move on to the second.
-  if (m0 && c0.twin != null && k0 === 'target' && !m0.target2 && MOVES[m0.id].power && !MOVES[m0.id].flat && m0.target && !E.targetError(s0, c0, MOVES[m0.id], m0.target)) G.body = 1;
-}
-function aimOne(q, key) {
-  const s = G.state, c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && !o.switchTo && MOVES[o.move.id];
-  if (!mv) { const e = E.at(s, 1 - G.p, q); if (e) infoDialog(e.uid); return; }
-  if (chargingNow(c, mv)) return;
-  const t = o.move[key], foe = E.at(s, 1 - G.p, q);
-  if (mv.pattern === 'copy') { if (foe) o.move.target = { uid: foe.uid }; return; }
-  if (mv.pattern === 'enemy') { if (foe) o.move.target = { uid: foe.uid }; return; }
-  if (mv.pattern === 'three') { o.move[key] = { tiles: t?.tiles && t.tiles.length < E.shotsOf(mv) ? [...t.tiles, q] : [q] }; return; }
-  if (mv.pattern === 'maze') {
-    const cur = t?.tiles || [];
-    if (cur.includes(q)) { const left = cur.filter(x => x !== q); o.move.target = left.length ? { tiles: left } : null; }
-    else o.move.target = { tiles: cur.length < 2 ? [...cur, q] : [q] };
-    return;
-  }
-  const opts = E.patternOptions(mv, s);
-  if (!opts) return;
-  if (mv.reposition && t && t.to == null && q !== t.tiles[0]) { t.to = q; return; }
-  let hits = opts.filter(x => x.includes(q));
-  if (!hits.length && mv.melee) hits = opts.filter(x => x.includes(q - 3));     // tapping the back row aims the same lane
-  if (!hits.length) return;
-  const i = hits.findIndex(x => x.join() === t?.tiles?.join());
-  o.move[key] = { tiles: hits[(i + 1) % hits.length] };
-}
+const ACT = {
+  rules: rulesDialog, close: () => dlg.close(),
+  restart: () => { if (G.screen === 'battle' && G.phase !== 'over') openDialog(`<h2>Quit this battle?</h2><p>${G.mode === 'online' ? 'You will leave the room and your opponent cannot continue.' : 'Your progress in this battle is lost.'}</p><div class="btns"><button type="button" class="main" data-act="quit">Quit</button><button type="button" data-act="close">Keep playing</button></div>`); else goHome(); },
+  quit: () => { dlg.close(); goHome(); },
+  mode: d => { const m = d.id; if (m === 'dex') { G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup' }; const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } render(); },
+  level: d => { level = d.id; store.set('level', level); render(); },
+  filter: d => { G.filter = d.id; const f = d.id === 'boss' ? BOSSES : d.id === 'all' ? CREATURES : Object.fromEntries(Object.entries(CREATURES).filter(([, c]) => c.type === d.id)); if (!f[G.focus]) G.focus = Object.keys(f)[0]; render(); },
+  focus: d => { G.focus = d.id; G.msg = ''; render(); if (innerWidth <= 760 && $('.detail')) $('.detail').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); },
+  toggle: () => { const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus); if (i >= 0) { const [x] = t.splice(i, 1), r = t.find(y => y.lane == null); if (x.lane != null && r) r.lane = x.lane; } else if (t.length < TEAM_SIZE) addTo(t, G.focus); G.msg = ''; render(); },
+  place: d => {
+    const t = G.teams[G.p], me = t.find(x => x.id === G.focus), q = +d.q, there = t.find(x => x.lane === q); G.msg = '';
+    if (!me || there === me) { if (there) G.focus = there.id; }
+    else if (there) [me.lane, there.lane] = [q, me.lane];
+    else if (me.lane == null && t.filter(x => x.lane != null).length >= 3) G.msg = `Tap a creature's lane to trade it with ${CREATURES[me.id].name}.`;
+    else me.lane = q;
+    render();
+  },
+  random: () => { const t = G.teams[G.p]; if (t.length >= TEAM_SIZE) t.length = 0; fillRandom(t); G.focus = t[0].id; render(); },
+  ready: async () => {
+    const t = G.teams[G.p]; if (E.teamError(t)) return;
+    if (G.mode === 'online') { try { await call('team', { team: t }); } catch (e) { G.msg = e.message; render(); } return; }
+    if (G.p === 0) store.set('team', t);
+    if (two() && G.p === 0) { G.p = 1; G.focus = 'dragon'; return render(); }
+    startBattle();
+  },
+  create: async () => { try { connect(await call('create')); } catch (e) { G.msg = e.message; render(); } },
+  unlock: async () => { try { await call('team', { team: null }); } catch (e) { G.msg = e.message; render(); } },
+  copy: async () => { try { await navigator.clipboard.writeText(roomLink()); G.copied = true; } catch { openDialog(`<h2>Room link</h2><p class="link">${roomLink()}</p>`); } render(); setTimeout(() => { G.copied = false; if (G.screen !== 'battle') render(); }, 1800); },
 
-const actions = {
-  focus: d => { G.focus = d.id; },
-  toggle() {
-    const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus);
-    if (i >= 0) t.splice(i, 1);
-    else {
-      const placed = t.filter(x => x.pos != null).map(x => x.pos);
-      t.push({ id: G.focus, moves: CREATURES[G.focus].moves.slice(0, 4), pos: placed.length < 2 ? [0, 2, 1].find(q => !placed.includes(q)) : null });
+  sel: d => { G.sel = d.uid; G.msg = ''; render(); },
+  move: d => { const u = E.get(fieldNow(), G.sel), a = G.draft.act[u.uid]; G.msg = ''; if (a?.kind === d.id) delete G.draft.act[u.uid]; else G.draft.act[u.uid] = { kind: d.id }; render(); },
+  join: d => { const n = placed(); n[G.sel] = { lane: n[d.uid].lane, lead: d.uid }; if (tryPlace(n)) G.sel = d.uid; render(); },
+  split: () => { const u = E.get(G.state, G.sel), n = placed(), here = n[G.sel].lane, used = Object.values(n).map(p => p.lane), to = LANES.filter(l => !used.includes(l) && E.canReach(G.state, u, l)).sort((a, b) => Math.abs(a - here) - Math.abs(b - here))[0]; if (to == null) G.msg = `${E.nameOf(u)} has no open lane it can reach.`; else { n[G.sel] = { lane: to, lead: null }; tryPlace(n); } render(); },
+  swap: () => { const out = standIn(G.sel), inn = E.reserve(G.state, side())[0].uid; G.msg = ''; if (G.draft.swap) { delete G.draft.act[inn]; G.sel = G.draft.swap; G.draft.swap = null; } else { G.draft.swap = out; delete G.draft.act[out]; G.sel = inn; } render(); },
+  tile: d => {
+    const p = +d.p, l = +d.q, m = fieldNow(), us = E.inLane(m, p, l), u = E.get(m, G.sel), a = G.draft.act[G.sel], mv = a && u && !u.lead && E.moveOf(u, a.kind); G.msg = '';
+    if (p !== side()) {
+      if (mv?.aim === 'pick') { a.target = l; return render(); }
+      if (mv?.aim === 'maze' && !us.length) { const t = a.target || []; a.target = t.includes(l) ? t.filter(x => x !== l) : [...t, l].slice(-2); if (!a.target.length) delete a.target; return render(); }
+      return us.length ? infoDialog(us.map(x => x.uid), m) : Object.keys(m.tiles[p][l]).length ? laneDialog(m, p, l) : undefined;
     }
+    if (us.length) {
+      if (mv?.aim === 'ally' && a.target == null) { a.target = us[0].uid; return render(); }
+      if (us.some(x => x.uid === G.sel)) { const i = us.findIndex(x => x.uid === G.sel); if (us.length > 1) G.sel = us[(i + 1) % us.length].uid; else return infoDialog([G.sel], m); } else G.sel = us[0].uid;
+      return render();
+    }
+    moveTo(G.sel, l); render();
   },
-  equip(d) {
-    const x = G.teams[G.p].find(y => y.id === G.focus); if (!x) return;
-    if (x.moves.includes(d.id)) x.moves = x.moves.filter(m => m !== d.id);
-    else if (x.moves.length < 4) x.moves.push(d.id);
-    else $('#live').textContent = 'Remove a move first. Four are already equipped.';
+  peek: d => { const s = G.phase === 'play' ? { ...G.state, ...shownView() } : G.state, us = E.inLane(s, +d.p, +d.q); if (us.length) infoDialog(us.map(x => x.uid), s); else if (Object.keys(s.tiles[d.p][d.q]).length) laneDialog(s, +d.p, +d.q); },
+  info: d => infoDialog([d.uid], G.phase === 'play' ? { ...G.state, ...shownView() } : G.state),
+  lock: async () => {
+    const o = legalOrders(); store.set('seen', 1);
+    if (G.mode !== 'online') return takeTurn(o);
+    if (G.sending) return; G.sending = true;
+    try { await call('orders', { orders: o, seq: net.seq }); } catch (e) { G.msg = e.message; render(); } finally { G.sending = false; }
   },
-  place(d) {
-    const q = +d.q, t = G.teams[G.p], here = t.find(x => x.pos === q), f = t.find(x => x.id === G.focus);
-    if (!f) { if (here) G.focus = here.id; return; }
-    if (here === f) { f.pos = null; return; }
-    const old = f.pos;
-    if (here) here.pos = old;
-    else if (old == null && t.filter(x => x.pos != null).length >= 2) t.filter(x => x.pos != null).at(-1).pos = null;
-    f.pos = q;
-  },
-  mode(d) { G.cpu = d.id === 'cpu'; go('setup'); return true; },
-  random() { G.teams[G.p] = randomTeam(); G.focus = G.teams[G.p][0].id; },
-  ready() {
-    if (E.teamError(G.teams[G.p])) return;
-    if (G.cpu) { G.teams[1] = randomTeam(); startBattle(); }
-    else if (G.p === 0) { G.focus = 'dragon'; pass(1, 'setup', 'Your opponent has locked in a team. Now pick yours.'); } else startBattle();
-    return true;
-  },
-  go() { go(G.after); return true; },
-  sel: d => { G.sel = d.uid; G.body = 0; },
-  body: d => { G.body = +d.i; },
-  tile(d) {
-    G.msg = '';
-    const p = +d.p, q = +d.q;
-    if (p !== G.p) return aimAt(q);
-    const here = E.at(G.state, p, q);
-    const cur = ord(G.sel).move;
-    if (here && here.uid !== G.sel && cur && MOVES[cur.id].pattern === 'copy') { cur.target = { uid: here.uid }; return; }
-    if (here) { if (here.uid !== G.sel) G.body = 0; G.sel = here.uid; return; }
-    const c = E.get(G.state, G.sel), o = ord(c.uid);
-    if (o.step === q) o.step = null;
-    else if (E.stepOptions(G.state, c, allyOrder(c)).includes(q)) o.step = q;
-  },
-  peek(d) { const s = G.screen === 'play' ? shownView() : G.state; const c = s.creatures.find(x => x.owner === +d.p && (x.pos === +d.q || (x.twin != null && x.twin === +d.q)) && !x.ko); if (c) infoDialog(c.uid); return true; },
-  move(d) {
-    const o = ord(G.sel); G.msg = ''; G.body = 0;
-    if (o.move?.id === d.id) { o.move = null; return; }
-    const opts = E.patternOptions(MOVES[d.id], G.state);
-    o.move = { id: d.id, target: opts?.length === 1 ? { tiles: opts[0] } : null };
-  },
-  swap() { const c = E.get(G.state, G.sel), o = ord(c.uid), q = allyOf(c).pos; o.step = o.step === q ? null : q; },
-  switch(d) { const o = ord(G.sel); o.switchTo = o.switchTo === d.uid ? null : d.uid; if (o.switchTo) o.move = null; },
-  lock() {
-    const err = E.ordersError(G.state, G.p, cleaned(G.p));
-    if (err) { G.msg = err; return; }
-    const idle = E.active(G.state, G.p).filter(c => { const o = G.orders[G.p][c.uid]; return !o?.switchTo && !o?.move && c.moves.some(id => E.canUse(G.state, c, id)); });
-    if (idle.length && G.warned !== `${G.p}-${G.state.turn}`) { G.warned = `${G.p}-${G.state.turn}`; G.msg = `${idle.map(E.nameOf).join(' and ')} ${idle.length > 1 ? 'have' : 'has'} no move. Lock in again to go ahead anyway.`; return; }
-    if (G.cpu) G.orders[1] = botOrders(G.state, 1);
-    else if (G.p === 0) { G.sel = null; pass(1, 'plan', 'Your orders stay hidden until both players lock in.'); return true; }
-    const before = G.state;
-    play(`Turn ${before.turn}`, before, E.resolveTurn(before, [cleaned(0), cleaned(1)]));
-    return true;
-  },
-  next() { if (G.at < G.events.length - 1) playFrom(G.at + 1); else { playing++; G.stage = 'done'; drawPlay(); } return true; },
-  auto() { G.auto = !G.auto; if (G.auto && G.stage === 'done') playFrom(G.at + 1); else drawControls(); return true; },
-  fast() { fast = !fast; store.set('fast', fast); drawControls(); return true; },
-  end() { playing++; G.at = G.events.length - 1; G.stage = 'done'; drawPlay(); announce(); return true; },
-  done() { const ph = G.state.phase; if (ph === 'over') go('over'); else if (ph === 'replace') newReplace(); else newPlan(); return true; },
-  pickin(d) { const a = G.picks[G.p], n = G.state.pending[G.p].length; if (a.includes(d.uid)) a.splice(a.indexOf(d.uid), 1); else if (n === 1) G.picks[G.p] = [d.uid]; else if (a.length < n) a.push(d.uid); },
-  sendin() {
-    if (!G.cpu && G.p === 0 && G.state.pending[1].length) { pass(1, 'replace', 'One of your creatures was knocked out.'); return true; }
-    const before = G.state; play('Reinforcements', before, E.resolveReplacements(before, G.picks)); return true;
-  },
-  rematch() { startBattle(); return true; },
-  restart(d) { playing++; const cpu = G.cpu, again = d.k === 'new'; G = fresh(); G.cpu = cpu; go(again ? 'setup' : 'home'); return true; },
-  info(d) { infoDialog(d.uid); return true; },
-  rules() { rulesDialog(); return true; },
-  close() { dlg.close(); return true; },
+  auto: () => { if (G.phase !== 'play') return; auto = !auto; if (auto) { if (G.stage === 'done') (G.at + 1 < G.events.length ? playFrom(G.at + 1) : next()); else drawPlay(); } else drawPlay(); },
+  next: () => { if (G.phase !== 'play') return; if (G.stage === 'act') { playing++; G.stage = 'done'; drawPlay(); if (auto) { const me = playing; setTimeout(() => { if (me === playing) (G.at + 1 < G.events.length ? playFrom(G.at + 1) : next()); }, 700); } } else if (G.at + 1 < G.events.length) playFrom(G.at + 1); else next(); },
+  fast: () => { fast = !fast; store.set('fast', fast); if (G.phase === 'play') drawPlay(); },
+  end: () => { if (G.phase === 'play') next(); },
+  rematch: async () => { if (G.mode === 'online') { try { await call('rematch'); } catch (e) { G.msg = e.message; } return render(); } startBattle(); },
+  newteam: async () => { if (G.mode === 'online') { try { await call('team', { team: null }); } catch { goHome(); } return; } const m = G.mode, t = G.teams; G = { ...fresh(), mode: m, screen: 'setup', teams: m === 'two' ? t : [t[0], []] }; render(); },
+  log: () => openDialog(`<h2>Battle log</h2><ol class="log full">${G.log.map(x => (x.turn ? `<li class="turn">${x.text}</li>` : `<li>${x.text}</li>`)).join('')}</ol>`),
 };
-document.addEventListener('click', e => {
-  if (e.target === dlg) return dlg.close();
-  const b = e.target.closest('button[data-act]');
-  if (b && !b.disabled && actions[b.dataset.act](b.dataset) !== true) render();
-});
-document.addEventListener('change', e => { if (e.target.dataset.act === 'skip') { skipPass = e.target.checked; store.set('skipPass', skipPass); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });
+document.addEventListener('submit', async e => { if (!e.target.dataset.form) return; e.preventDefault(); const code = new FormData(e.target).get('code').trim().toUpperCase(); G.code = code; try { connect(await call('join', { code })); } catch (x) { G.msg = x.message; render(); } });
+document.addEventListener('keydown', e => { if (G.screen === 'battle' && G.phase === 'play' && !dlg.open && (e.key === ' ' || e.key === 'ArrowRight') && !e.target.closest('button')) { e.preventDefault(); ACT.next(); } });
+
+const seat = store.get('seat', null, 'sessionStorage'), invite = /^#([A-Za-z]{4})$/.exec(location.hash)?.[1];
+if (invite && (!seat || seat.code !== invite.toUpperCase())) { G.screen = 'lobby'; G.code = invite.toUpperCase(); call('join', { code: invite }).then(connect).catch(x => { G.msg = x.message; render(); }); }
+else if (seat) connect(seat);
 render();

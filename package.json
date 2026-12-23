@@ -1,9 +1,9 @@
 {
   "name": "creature-clash",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Grid-based battler with creatures from mythology",
+  "description": "Lane battler with creatures from mythology",
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
