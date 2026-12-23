@@ -348,7 +348,7 @@ test('Vampire drinks, turns to mist, stops healing, and burns in bright light', 
 test('Wendigo grows hungrier with every hit and starves its prey', () => {
   let s = lay('wendigo@2', 'cyclops@2 yeti@1'); let r = act(s, 'basic'); assert.equal(u(r, 'a0').fed, 2); assert.ok(E.damageOf(r.state, u(r, 'a0'), u(r, 'b0'), 1000) > E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 1000) * 1.05);
   r = act(ready(lay('wendigo@2', 'cyclops@2')), 'special'); assert.equal(u(r, 'a0').fed, 3);
-  r = act(lay('wendigo@2', 'cyclops@2'), 'skill'); assert.ok(u(r, 'b0').fx.starved); const c = u(r, 'b0').charge; r = turn(r.state, 1, { act: { b0: { kind: 'basic' } } }); assert.equal(u(r, 'b0').charge, c);
+  r = act(lay('wendigo@2', 'cyclops@2'), 'skill'); assert.ok(u(r, 'b0').fx.starved); const c = u(r, 'b0').charge; r = turn(r.state, 1, { act: { b0: { kind: 'basic' } } }); assert.equal(u(r, 'b0').charge, c); assert.ok(!u(r, 'b0').fx.starved, 'over after one turn');
   s = lay('wendigo@2', 'cyclops@2'); u(s, 'a0').fed = 50; const max = E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 1000); u(s, 'a0').fed = 0; assert.ok(Math.abs(max / E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 1000) - 1.3) < 0.01);
 });
 test('Ghoul feeds on the fallen, and only Earthquake reaches it underground', () => {

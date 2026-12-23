@@ -228,7 +228,7 @@ export const CREATURES = {
   wendigo: c('Wendigo', 'Water', [L, F, R], 'left', [340, 119, 80, 102, 88],
     ['Insatiable', 'Does 3% more damage for each creature it has hit since it entered the field, up to 30%.'],
     { name: 'Gnaw' },
-    mv('Famine', 45, 'wide', 3, 'Creatures hit gain no special charge for 2 turns.', { inflict: [['starved', 2]] }),
+    mv('Famine', 45, 'wide', 3, 'Creatures hit gain no special charge until their next turn ends.', { inflict: [['starved', 1]] }),
     mv('Devour', 155, 'front', 3, 'Counts as 3 hits for Insatiable.', { feast: 3 })),
   ghoul: c('Ghoul', 'Earth', [F, R], 'right', [332, 117, 70, 104, 88],
     ['Grave Robber', 'Heals 20% of its max HP whenever any creature is knocked out.'],
