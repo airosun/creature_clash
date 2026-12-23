@@ -1,4 +1,4 @@
-import { CREATURES, BOSSES, TYPES, TYPE_NAMES, RULES, TEAM_SIZE, AIM_TEXT, DIFFICULTY } from './data.js';
+import { CREATURES, BOSSES, TYPES, TYPE_NAMES, RULES, TEAM_SIZE, AIM_TEXT, DIFFICULTY, cleanName } from './data.js';
 import { PAIRS, TRIOS, comboOf, comboText } from './joint.js';
 import * as E from './engine.js';
 import { icon } from './icons.js';
@@ -13,7 +13,7 @@ const store = {
   set(k, v, box = 'localStorage') { try { if (v == null) window[box].removeItem('ccl-' + k); else window[box].setItem('ccl-' + k, JSON.stringify(v)); } catch { /* storage is optional */ } },
 };
 // mode: cpu, waves, rush, two, online
-const fresh = () => ({ screen: 'home', mode: 'cpu', me: 0, p: 0, teams: [[], []], focus: 'dragon', state: null, draft: null, sel: null, msg: '', log: [], events: [], at: 0 });
+const fresh = () => ({ screen: 'home', mode: 'cpu', me: 0, p: 0, names: ['', ''], teams: [[], []], focus: 'dragon', state: null, draft: null, sel: null, msg: '', log: [], events: [], at: 0 });
 let G = fresh();
 let level = store.get('level', 'normal'), fast = store.get('fast', false), auto = true;
 let playing = 0;            // changes whenever playback is interrupted
@@ -40,12 +40,15 @@ root.setProperty('--red-cubes', mosaic([338, 56, 31], 12));
 
 /* ---------- words ---------- */
 const two = () => G.mode === 'two';
-const sideName = p => (two() ? ['Blue', 'Red'][p] : p === G.me ? 'You' : G.mode === 'online' ? 'Opponent' : 'Enemy');
-const label = u => (E.dataOf(u).boss ? E.nameOf(u) : `${two() ? ['Blue', 'Red'][u.owner] : u.owner === G.me ? 'your' : 'enemy'} ${E.nameOf(u)}`);
+const named = p => (G.mode === 'online' ? net?.view?.players[p].name : G.names[p]) || '';
+const nameKey = () => (two() && G.p === 1 ? 'name2' : 'name');
+const playerName = p => named(p) || (G.mode === 'cpu' && p === 1 ? 'CPU' : `Player ${p + 1}`);
+const sideName = p => (two() ? playerName(p) : p === G.me ? 'You' : named(p) || (G.mode === 'online' ? 'Opponent' : 'Enemy'));
+const label = u => (E.dataOf(u).boss ? E.nameOf(u) : `${two() ? `${sideName(u.owner)}'s` : u.owner === G.me ? 'your' : 'enemy'} ${E.nameOf(u)}`);
 const cap = x => x.replace(/^(<[^>]+>)?([a-z])/, (m, t = '', c) => t + c.toUpperCase());
 // Event text names creatures as @uid and sides as #0 or #1. This turns them into words for whoever is watching.
 function say(text, units) {
-  const out = text.replace(/#([01])/g, (m, p) => (two() ? `${['Blue', 'Red'][p]}` : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
+  const out = text.replace(/#([01])/g, (m, p) => (two() ? sideName(+p) : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
     const u = units.find(x => x.uid === id); if (!u) return m;
     const w = label(u); return `<b class="t${u.owner}">${i === 0 || /[.:!] $/.test(text.slice(0, i)) ? w[0].toUpperCase() + w.slice(1) : w}</b>`;
   });
@@ -150,12 +153,12 @@ function setupScreen() {
     ${online ? roomNote() : `<p class="hint">Pick ${TEAM_SIZE}. Three start on the lanes and one waits in reserve.</p>`}
     <div class="cards">${Object.values(CREATURES).map(c => { const x = t.find(y => y.id === c.id); return card(c, G.focus === c.id, x ? (x.lane == null ? 'Reserve' : `Lane ${x.lane + 1}`) : ''); }).join('')}</div></section>
   <section class="detail">${head(f, `<button type="button" class="${mine ? '' : 'main'}" data-act="toggle" data-k="toggle" ${!mine && t.length >= TEAM_SIZE ? 'disabled' : ''}>${mine ? 'Remove from team' : t.length >= TEAM_SIZE ? 'Team is full' : 'Add to team'}</button>`)}${sheet(f)}</section>
-  <section class="lineup"><h3>Your lineup</h3>
+  <section class="lineup">${['waves', 'rush'].includes(G.mode) ? '' : `<label class="pick name"><span>${two() ? `Player ${G.p + 1}'s name` : 'Your name'} (optional)</span><input type="text" data-name data-k="name" maxlength="14" autocomplete="off" spellcheck="false" value="${G.names[G.p]}" placeholder="Player ${G.p + 1}"></label>`}<h3>Your lineup</h3>
     <div class="minirow s${G.p}">${LANES.map(l => { const c = t.find(x => x.lane === l); return `<button type="button" class="sq ${c && c.id === G.focus ? 'sel' : ''}" data-act="place" data-q="${l}" ${c ? `data-id="${c.id}"` : ''} data-k="p-${l}" aria-label="Lane ${l + 1}${c ? ', ' + CREATURES[c.id].name : ', open'}"><span class="ln">${l + 1}</span>${c ? icon(c.id, 'fig') : ''}</button>`; }).join('')}</div>
     <p class="res">Reserve: ${t.filter(x => x.lane == null).map(x => `<button type="button" data-act="focus" data-id="${x.id}" data-res="1" data-k="r-${x.id}" class="${x.id === G.focus ? 'on' : ''}">${icon(x.id)} ${CREATURES[x.id].name}</button>`).join('') || 'nobody yet'}</p>
     <p class="hint">${G.msg || (mine ? `Drag creatures between lanes, or tap a lane to put ${f.name} there.` : 'Tap a creature to read about it. Add it, then drag it to a lane.')}</p>
     ${G.mode === 'cpu' || G.mode === 'waves' ? `<h3>Difficulty</h3>${levels()}` : ''}
-    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${online ? 'Lock in team' : two() && G.p === 0 ? 'Next: Red picks' : 'Start battle'}</button>
+    <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${online ? 'Lock in team' : two() && G.p === 0 ? `Next: ${playerName(1)} picks` : 'Start battle'}</button>
     ${err ? `<p class="hint">${err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">Fill with a random team</button></section></div>`;
 }
 
@@ -360,7 +363,7 @@ async function playFrom(i) {
   }
   if (ok()) next();
 }
-function waitPanel() { const o = net?.view?.players[1 - G.me]; return `<h2>Round ${G.state.round}. Opponent's turn</h2><p class="do">${o?.here ? 'Your opponent is planning.' : 'Your opponent has lost connection. The battle continues when they come back.'}</p>${middle(null)}`; }
+function waitPanel() { const o = net?.view?.players[1 - G.me]; return `<h2>Round ${G.state.round}. ${sideName(1 - G.me)}'s turn</h2><p class="do">${o?.here ? 'Your opponent is planning.' : 'Your opponent has lost connection. The battle continues when they come back.'}</p>${middle(null)}`; }
 function overPanel() {
   const s = G.state, w = s.winner, all = s.units.filter(u => u.owner === G.me || !s.waves), top = Math.max(...all.map(u => u.st.dealt));
   const title = w === 'draw' ? 'It ends in a draw' : two() ? `${sideName(w)} wins` : w === G.me ? (s.waves ? 'You cleared every wave' : 'You win') : s.waves ? `You reached ${s.waves > 3 ? 'boss' : 'wave'} ${s.wave} of ${s.waves}` : 'You lose';
@@ -410,9 +413,24 @@ function startBattle() {
   G.state = E.createBattle({ teams: [G.teams[0], mode === 'duel' ? G.teams[1] : null], seed, mode, difficulty: level });
   enterBattle();
 }
-function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; if (G.state.turn === 1 && G.state.mode === 'duel') G.log.push({ text: flip() }); next(true); }
+function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; if (G.state.turn === 1 && G.state.mode === 'duel') G.log.push({ text: flip() }); if (G.state.turn === 1 && G.state.mode === 'duel') return tossCoin(); next(true); }
 // Who won the opening coin flip, for the first turn and the log.
-const flip = () => { const p = G.state.first; return `Coin flip: ${two() ? `${sideName(p)} goes` : p === G.me ? 'you go' : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
+const flip = () => { const p = G.state.first; return `Coin flip: ${p === G.me && !two() ? 'you go' : named(p) || two() ? `${sideName(p)} goes` : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
+// The opening coin: player 1 on the blue face, player 2 on the red one. The winner is already in the state, the coin only shows it.
+const coinFace = p => { const lead = E.active(G.state, p).sort((a, b) => a.lane - b.lane)[0]; return `<div class="face f${p}"><span class="disc">${icon(lead.id)}<b>${playerName(p)}</b></span></div>`; };
+const coinScreen = () => `<div class="toss"><h2 id="toss-say" role="status">Who goes first?</h2><div class="air"><div class="hop"><div class="coin" aria-hidden="true">${coinFace(0)}${[-6, -4, -2, 0, 2, 4, 6].map(z => `<i style="transform:translateZ(${z}px)"></i>`).join('')}${coinFace(1)}</div></div><div class="shade"></div></div><button type="button" data-act="landed" data-k="landed">Skip</button></div>`;
+function tossCoin() {
+  const me = ++playing, p = G.state.first, on = () => me === playing && G.phase === 'coin', end = 360 * 5 + 180 * p;
+  G.phase = 'coin'; render();
+  const fitNames = () => document.querySelectorAll('.disc b').forEach(b => { b.style.fontSize = ''; const k = b.parentNode.clientWidth * .8 / b.offsetWidth; if (k < 1) b.style.fontSize = `${parseFloat(getComputedStyle(b).fontSize) * k}px`; });
+  fitNames(); document.fonts?.ready.then(() => { if (on()) fitNames(); });
+  const land = () => { if (!on()) return; $('.coin').style.transform = `rotateX(${end}deg)`; $('#toss-say').textContent = !two() && p === G.me ? 'You go first' : `${playerName(p)} goes first`; $('.toss').classList.add('done', `won${p}`); $('[data-act=landed]').textContent = 'Start battle'; setTimeout(() => { if (on()) next(); }, 1900); };
+  if (calm.matches) return land();
+  const up = $('.air').clientHeight - $('.hop').offsetHeight, y = v => `translateY(${-v}px)`, o = { duration: 2300, delay: 350, fill: 'both' };
+  $('.hop').animate([{ transform: y(0), easing: 'cubic-bezier(.2,.7,.4,1)' }, { transform: y(up), offset: .4, easing: 'cubic-bezier(.6,0,.8,.3)' }, { transform: y(0), offset: .8, easing: 'ease-out' }, { transform: y(up * .13), offset: .88, easing: 'ease-in' }, { transform: y(0), offset: .95 }, { transform: y(0) }], o);
+  $('.shade').animate([{ transform: 'scale(1)', opacity: .4 }, { transform: 'scale(.45)', opacity: .12, offset: .4 }, { transform: 'scale(1)', opacity: .4, offset: .8 }, { transform: 'scale(1)', opacity: .4 }], o);
+  $('.coin').animate([{ transform: 'rotateX(0deg)' }, { transform: `rotateX(${end}deg)`, offset: .8 }, { transform: `rotateX(${end}deg)` }], o).finished.then(land, () => {});
+}
 function takeTurn(orders) {
   const before = G.state, r = E.resolveTurn(before, orders);
   if (r.error) { G.msg = r.error; return render(); }
@@ -438,8 +456,8 @@ function next() {
   if (G.mode === 'online') { G.phase = s.active === G.me ? 'plan' : 'wait'; return render(); }
   if (!two() && s.active !== G.me) {
     const me = playing; G.phase = 'wait2';
-    if (!$('#battle')) { G.phase = 'plan'; G.draft = newDraft(); drawIdle(); }
-    return setTimeout(() => { if (me === playing && G.screen === 'battle') takeTurn(E.active(s, s.active).some(u => E.dataOf(u).boss) ? {} : botOrders(s, level)); }, s.turn === 1 ? 1600 : calm.matches ? 50 : 350);
+    if (!$('#battle')) { app.innerHTML = ''; G.phase = 'plan'; G.draft = newDraft(); drawIdle(); }
+    return setTimeout(() => { if (me === playing && G.screen === 'battle') takeTurn(E.active(s, s.active).some(u => E.dataOf(u).boss) ? {} : botOrders(s, level)); }, s.turn === 1 ? 900 : calm.matches ? 50 : 350);
   }
   G.phase = 'plan'; G.sel = null; render();
 }
@@ -451,7 +469,7 @@ async function call(fn, body = {}) {
   const x = await r.json().catch(() => ({ error: 'The server sent something unexpected. Try again.' })); if (!r.ok) throw Object.assign(new Error(x.error), { status: r.status }); return x;
 }
 function connect(seat) {
-  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', me: seat.side, p: seat.side, screen: 'setup' };
+  net = { ...seat, seq: null, view: null, queued: null }; G = { ...fresh(), mode: 'online', me: seat.side, p: seat.side, screen: 'setup' }; G.names[G.me] = cleanName(store.get('name', ''));
   store.set('seat', seat, 'sessionStorage'); if (location.hash) history.replaceState(null, '', location.pathname);
   openStream(); render();
 }
@@ -466,7 +484,7 @@ function onView(v) {
   if (!v.state) { net.seq = v.seq; if (G.screen === 'battle') { G.screen = 'setup'; playing++; } if (first && v.myTeam) G.teams[G.p] = v.myTeam; G.screen = v.myTeam ? 'waiting' : 'setup'; return render(); }
   if (v.seq === net.seq) { if (G.screen === 'battle' && ['wait', 'over'].includes(G.phase)) render(); return; }
   if (first && v.state.turn > 1) { net.seq = v.seq; G.state = v.state; return enterBattle(); }
-  if (G.screen === 'battle' && G.phase === 'play') { net.queued = v; return; }
+  if (G.screen === 'battle' && ['play', 'coin'].includes(G.phase)) { net.queued = v; return; }
   showOnline(v);
 }
 function showOnline(v) {
@@ -515,7 +533,8 @@ function render() {
   const fit = G.screen === 'battle';
   document.body.classList.toggle('fit', fit); $('#restart').hidden = G.screen === 'home';
   $('#restart').textContent = G.screen === 'dex' ? 'Back to menu' : 'Quit to menu';
-  if (fit) drawBattle();
+  if (fit && G.phase === 'coin') { if (!$('.toss')) app.innerHTML = coinScreen(); }
+  else if (fit) { if ($('.toss')) app.innerHTML = ''; drawBattle(); }
   else { const k = document.activeElement?.dataset?.k, y = scrollY; app.innerHTML = SCREENS[G.screen](); if (k) app.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true }); if (lastScreen !== G.screen) scrollTo(0, 0); else scrollTo(0, y); }
   lastScreen = G.screen;
 }
@@ -602,11 +621,13 @@ for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, () 
 document.addEventListener('contextmenu', e => { const uid = holdUid(e); if (uid || e.target.closest?.('#b-board')) { e.preventDefault(); if (uid && e.pointerType !== 'touch' && !hold) statsDialog(uid); } });
 document.addEventListener('dragstart', e => e.preventDefault());
 
+const savedNames = m => (['cpu', 'two'].includes(m) ? [cleanName(store.get('name', '')), m === 'two' ? cleanName(store.get('name2', '')) : ''] : ['', '']);
 const ACT = {
+  landed: () => { if (G.phase === 'coin') next(); },
   rules: rulesDialog, close: () => dlg.close(),
   restart: () => { if (G.screen === 'battle' && G.phase !== 'over') openDialog(`<h2>Quit this battle?</h2><p>${G.mode === 'online' ? 'You will leave the room and your opponent cannot continue.' : 'Your progress in this battle is lost.'}</p><div class="btns"><button type="button" class="main" data-act="quit">Quit</button><button type="button" data-act="close">Keep playing</button></div>`); else goHome(); },
   quit: () => { dlg.close(); goHome(); },
-  mode: d => { const m = d.id; if (m === 'dex') { dex = freshDex(); G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup' }; const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } render(); },
+  mode: d => { const m = d.id; if (m === 'dex') { dex = freshDex(); G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m) }; const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } render(); },
   level: d => { level = d.id; store.set('level', level); render(); },
   part: d => { dex.part = d.id; dex.arrows = ''; if (d.id === 'joint') return render(); const l = dexList(); if (!l.some(c => c.id === G.focus)) G.focus = (l[0] || Object.values(d.id === 'bosses' ? BOSSES : CREATURES)[0]).id; render(); },
   dexdir: () => { dex.down = !dex.down; render(); },
@@ -620,7 +641,7 @@ const ACT = {
   random: () => { const t = G.teams[G.p]; if (t.length >= TEAM_SIZE) t.length = 0; fillRandom(t); G.focus = t[0].id; render(); },
   ready: async () => {
     const t = G.teams[G.p]; if (E.teamError(t)) return;
-    if (G.mode === 'online') { try { await call('team', { team: t }); } catch (e) { G.msg = e.message; render(); } return; }
+    if (G.mode === 'online') { try { await call('team', { team: t, name: G.names[G.p] }); } catch (e) { G.msg = e.message; render(); } return; }
     if (G.p === 0) store.set('team', t);
     if (two() && G.p === 0) { G.p = 1; G.focus = 'dragon'; return render(); }
     startBattle();
@@ -662,11 +683,11 @@ const ACT = {
   fast: () => { fast = !fast; store.set('fast', fast); if (G.phase === 'play') drawPlay(); },
   end: () => { if (G.phase === 'play') next(); },
   rematch: async () => { if (G.mode === 'online') { try { await call('rematch'); } catch (e) { G.msg = e.message; } return render(); } startBattle(); },
-  newteam: async () => { if (G.mode === 'online') { try { await call('team', { team: null }); } catch { goHome(); } return; } const m = G.mode, t = G.teams; G = { ...fresh(), mode: m, screen: 'setup', teams: m === 'two' ? t : [t[0], []] }; render(); },
+  newteam: async () => { if (G.mode === 'online') { try { await call('team', { team: null }); } catch { goHome(); } return; } const m = G.mode, t = G.teams; G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m), teams: m === 'two' ? t : [t[0], []] }; render(); },
   log: () => openDialog(`<h2>Battle log</h2><ol class="log full">${G.log.map(x => (x.turn ? `<li class="turn">${x.text}</li>` : `<li>${x.text}</li>`)).join('')}</ol>`),
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });
-document.addEventListener('input', e => { const k = e.target.dataset.dex; if (k !== 'q') return; dex.q = e.target.value; $('#dexcards').innerHTML = dexCards(); const c = $('[data-k=dexclear]'); c.disabled = !['q', ...Object.keys(FILTERS)].some(x => dex[x]); });
+document.addEventListener('input', e => { if ('name' in e.target.dataset) { G.names[G.p] = cleanName(e.target.value); store.set(nameKey(), G.names[G.p]); return; } const k = e.target.dataset.dex; if (k !== 'q') return; dex.q = e.target.value; $('#dexcards').innerHTML = dexCards(); const c = $('[data-k=dexclear]'); c.disabled = !['q', ...Object.keys(FILTERS)].some(x => dex[x]); });
 document.addEventListener('change', e => { const k = e.target.dataset.dex; if (!k || k === 'q') return; dex[k] = e.target.value; if (k === 'sort') dex.down = !['no', 'name', 'type'].includes(dex.sort); const l = dexList(); if (l.length && !l.some(c => c.id === G.focus)) G.focus = l[0].id; render(); });
 document.addEventListener('submit', async e => { if (!e.target.dataset.form) return; e.preventDefault(); const code = new FormData(e.target).get('code').trim().toUpperCase(); G.code = code; try { connect(await call('join', { code })); } catch (x) { G.msg = x.message; render(); } });
 document.addEventListener('keydown', e => { if (G.screen === 'battle' && G.phase === 'play' && !dlg.open && (e.key === ' ' || e.key === 'ArrowRight') && !e.target.closest('button')) { e.preventDefault(); ACT.next(); } });

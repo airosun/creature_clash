@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as E from './public/js/engine.js';
+import { cleanName } from './public/js/data.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const PORT = process.env.PORT || 3000;
@@ -23,12 +24,12 @@ function newRoom() {
 }
 function sit(r) {
   if (r.seats.length >= 2) throw new Refuse('That room already has two players.', 409);
-  const seat = { token: randomBytes(18).toString('base64url'), team: null, rematch: false, streams: new Set() };
+  const seat = { token: randomBytes(18).toString('base64url'), team: null, name: '', rematch: false, streams: new Set() };
   r.seats.push(seat); return { code: r.code, token: seat.token, side: r.seats.length - 1 };
 }
 const view = (r, side) => ({
   code: r.code, side, seq: r.seq,
-  players: [0, 1].map(i => ({ here: !!r.seats[i]?.streams.size, joined: !!r.seats[i], ready: !!r.seats[i]?.team, rematch: !!r.seats[i]?.rematch })),
+  players: [0, 1].map(i => ({ here: !!r.seats[i]?.streams.size, joined: !!r.seats[i], name: r.seats[i]?.name || '', ready: !!r.seats[i]?.team, rematch: !!r.seats[i]?.rematch })),
   myTeam: r.seats[side].team, state: r.state && E.publicState(r.state), before: r.before, events: r.events,
 });
 const send = (r, side) => { const msg = `data: ${JSON.stringify(view(r, side))}\n\n`; for (const x of r.seats[side].streams) x.write(msg); };
@@ -46,10 +47,10 @@ const api = {
   create: () => sit(newRoom()),
   check: ({ code, token }) => { seatOf(code, token); return { ok: true }; },
   join: ({ code }) => { const r = rooms.get(String(code || '').toUpperCase()); if (!r) throw new Refuse('No room has that code. Check the letters.', 404); const x = sit(r); tell(r); return x; },
-  team: ({ code, token, team }) => {
+  team: ({ code, token, team, name }) => {
     const [r, side] = seatOf(code, token); if (r.state && r.state.phase !== 'over') throw new Refuse('The battle has already started.', 409);
     if (team !== null) { const err = E.teamError(team); if (err) throw new Refuse(err); team = team.map(x => ({ id: x.id, lane: x.lane ?? null })); }
-    r.seats[side].team = team;
+    r.seats[side].team = team; if (team && name !== undefined) r.seats[side].name = cleanName(name);
     if (r.state?.phase === 'over') { r.state = null; r.events = []; r.before = null; r.seq++; r.seats[1 - side] && (r.seats[1 - side].team = null); }
     if (r.seats.length === 2 && r.seats.every(x => x.team)) begin(r);
     tell(r); return { ok: true };

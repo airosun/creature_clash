@@ -18,8 +18,8 @@ test('two players can play a whole online battle, reconnect and rematch', async 
   assert.equal(a.side, 0); assert.equal(b.side, 1); assert.equal((await post('join', { code: a.code })).status, 409);
   const seats = [a, b], ears = [await listen(a), await listen(b)];
   assert.equal((await post('team', { ...a, team: [{ id: 'dragon', lane: 0 }] })).status, 400);
-  for (const x of seats) await post('team', { ...x, team: randomTeam() });
-  let v = await ears[0].until(m => m.state); assert.equal(v.state.rng, 0, 'the seed stays on the server');
+  for (const x of seats) await post('team', { ...x, team: randomTeam(), name: x === a ? '  Maya <b>@a1  ' : undefined });
+  let v = await ears[0].until(m => m.state); assert.equal(v.state.rng, 0, 'the seed stays on the server'); assert.deepEqual(v.players.map(p => p.name), ['Maya ba1', '']);
   const idle = seats[1 - v.state.active]; assert.match((await post('orders', { ...idle, seq: v.seq, orders: {} })).error, /not your turn/);
   assert.equal((await post('orders', { code: a.code, token: 'nope', seq: v.seq, orders: {} })).status, 403);
   for (let i = 0; i < 200 && v.state.phase === 'plan'; i++) {

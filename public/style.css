@@ -49,6 +49,17 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(720px, 94vw); max-
 .frieze { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; padding: 12px; background: var(--blue-cubes); } .frieze span { background: var(--floor); aspect-ratio: 1.12; display: grid; place-items: center; font-size: clamp(1.7rem, 6vw, 3.7rem); }
 .modes { display: grid; grid-template-columns: repeat(6, 1fr); gap: .7rem; margin-top: 1.4rem; } .modes button { grid-column: span 3; display: grid; align-content: start; gap: .15rem; text-align: left; padding: .8rem 1rem; } .modes button:nth-child(n+3) { grid-column: span 3; } .modes b { font: 700 1.35rem/1.15 Grenze, serif; } .modes span { font-weight: 400; font-size: .95rem; }
 
+/* the opening coin flip: a bronze coin with a mosaic face for each player */
+.toss { --d: min(15rem, 62vw, 42dvh); min-height: 100%; display: grid; align-content: center; justify-items: center; gap: 1rem; text-align: center; } .toss h2 { font-size: clamp(1.7rem, 7vw, 2.6rem); overflow-wrap: anywhere; } .won0 h2 { color: var(--blue); } .won1 h2 { color: var(--red); }
+.air { height: calc(var(--d) * 1.5); display: grid; align-content: end; justify-items: center; perspective: 900px; position: relative; } .hop { width: var(--d); height: var(--d); transform-style: preserve-3d; position: relative; z-index: 1; }
+.shade { width: calc(var(--d) * .8); height: 12px; margin-top: 6px; border-radius: 50%; background: #17212b; opacity: .4; filter: blur(5px); }
+.coin, .coin > * { position: absolute; inset: 0; border-radius: 50%; } .coin { transform-style: preserve-3d; } .coin i { background: #7d531b; }
+.face { backface-visibility: hidden; padding: 6%; background: conic-gradient(#b98435, #ecc983, #a06d27, #d9a951, #8d5e20, #e6bf74, #b98435); } .f0 { transform: translateZ(8px); } .f1 { transform: rotateX(180deg) translateZ(8px); }
+.disc { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #6b4513; display: grid; align-content: center; justify-items: center; gap: 4%; color: #fff; background: var(--blue-cubes); overflow: hidden; } .f1 .disc { background: var(--red-cubes); }
+.disc .icon { font-size: calc(var(--d) * .38); color: #f3dcab; } .disc b { font: 700 calc(var(--d) * .16)/1.15 Grenze, Georgia, serif; white-space: nowrap; }
+@media (max-height: 450px) { .toss { --d: 34dvh; gap: .4rem; } }
+.name { display: block; margin-bottom: 1rem; } input[type=text][data-name] { font: inherit; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 4px; min-height: 44px; padding: .4rem .6rem; width: 100%; }
+
 /* choosing a team */
 .setup { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(270px, .8fr); gap: 1.8rem; align-items: start; }
 .setup > .lineup { position: sticky; top: 1rem; background: var(--slab); border: 1.5px solid var(--line); border-radius: 4px; padding: 1rem; } .lineup h3 { margin-top: 1rem; } .lineup h3:first-child { margin-top: 0; }
