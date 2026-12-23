@@ -27,7 +27,7 @@ test('every type has one strength, and one weakness', () => {
   assert.equal(E.typeMult(['Fire', 'Sky'], 'Water'), 1, 'two types use the better matchup');
 });
 test('creatures attack with their higher attack and are hit on the matching defense', () => {
-  for (const c of Object.values(CREATURES)) { assert.equal(c.stat, c.pa >= c.sa ? 'p' : 's'); assert.ok(c.brk === R.brk && ['left', 'center', 'right'].includes(c.weak)); }
+  for (const c of Object.values(CREATURES)) { assert.equal(c.stat, c.pa >= c.sa ? 'p' : 's'); assert.ok(c.brk === (c.weak === 'center' ? R.brkCenter : R.brk) && ['left', 'center', 'right'].includes(c.weak)); }
   const s = lay('minotaur@2 phoenix@0', 'golem@2');
   const phys = E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 60), spec = E.damageOf(s, u(s, 'a1'), u(s, 'b0'), 60);
   assert.equal(phys, Math.round(R.scale * 60 * CREATURES.minotaur.pa / CREATURES.golem.pd)); assert.equal(spec, Math.round(R.scale * 60 * CREATURES.phoenix.sa / CREATURES.golem.sd));
@@ -103,7 +103,7 @@ test('joint attack effects happen', () => {
   r = hit(lay('cyclops@2 phoenix@0', 'dragon@2'), B, { place: pairUp }); assert.ok([1, 2, 3].every(l => r.state.tiles[1][l].fire), 'Eruption reaches the lanes beside');
   s = lay('medusa@2 yeti@0', 'dragon@2'); u(s, 'b0').charge = 80; r = hit(s, B, { place: pairUp }); assert.equal(u(r, 'b0').charge, 80 - 25 + R.hurtGain);
   s = lay('griffin@1 thunderbird@0', 'dragon@2'); u(s, 'a0').cd.skill = 3; r = hit(s, B, { place: { a1: { lane: 1, lead: 'a0' } } }); assert.equal(u(r, 'a0').cd.skill, 1, 'Jet Stream takes one, the turn takes one');
-  s = lay('minotaur@2 golem@0', 'yeti@2'); s.units.find(x => x.uid === 'b0').lane = 3; s.units.find(x => x.uid === 'a0').lane = 3; u(s, 'b0').fx = {}; r = hit(s, B, { place: { a1: { lane: 3, lead: 'a0' } } }); assert.equal(u(r, 'b0').brk, R.brk - 2, 'Earthquake takes 1 extra');
+  s = lay('minotaur@2 golem@0', 'yeti@2'); s.units.find(x => x.uid === 'b0').lane = 3; s.units.find(x => x.uid === 'a0').lane = 3; u(s, 'b0').fx = {}; r = hit(s, B, { place: { a1: { lane: 3, lead: 'a0' } } }); assert.equal(u(r, 'b0').brk, CREATURES.yeti.brk - 2, 'Earthquake takes 1 extra');
 });
 test('trio attacks land with all three and use the best type', () => {
   const r = hit(lay('phoenix@2 hydra@0 thunderbird@4', 'dragon@2'), B, { place: all3 }), e = r.events.find(x => x.joint); assert.equal(e.combo, 'Boiling Tempest'); assert.equal(e.type, 'Water'); assert.equal(e.dmg[0].mult, R.weak); assert.equal(e.joint.length, 3);
