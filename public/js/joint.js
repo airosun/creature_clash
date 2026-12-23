@@ -26,7 +26,7 @@ export const PAIRS = {
   Earth: {
     Water: { name: 'Quicksand', inflict: [['rooted', 1]], drain: 10 },
     Fire: { name: 'Eruption', ground: ['fire', 2], spread: true },
-    Earth: { name: 'Earthquake', brk: 2 },
+    Earth: { name: 'Earthquake', mult: 1.15, brk: 1 },
     Sky: { name: 'Sandstorm', strip: true, inflict: [['blind', 1]] },
     Light: { name: 'Crystal Armor', buff: ['guard', 1] },
     Dark: { name: 'Grave', brk: 1, inflict: [['weaken', 1]] },
@@ -70,7 +70,7 @@ export const TRIOS = Object.fromEntries([
   T('Water Light Dark', 'Moon Tide', { heal: 0.3, inflict: [['blind', 2]] }),
   T('Fire Earth Sky', 'Cataclysm', { ground: ['fire', 3], spread: true, splash: 0.3 }),
   T('Fire Earth Light', 'Forge of the Gods', { buff: ['guard', 1], buff2: ['might', 1, 0.25] }),
-  T('Fire Earth Dark', 'Gate of the Underworld', { ground: ['fire', 3], hell: true, brk: 2 }),
+  T('Fire Earth Dark', 'Gate of the Underworld', { ground: ['fire', 3], hell: true, brk: 1 }),
   T('Fire Sky Light', 'Supernova', { splash: 0.4, inflict: [['blind', 2]] }),
   T('Fire Sky Dark', 'Black Comet', { crit: 0.3, pierce: 0.25 }),
   T('Fire Light Dark', 'Total Eclipse', { inflict: [['curse', 1], ['burn', 2]] }),

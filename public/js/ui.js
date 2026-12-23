@@ -34,7 +34,7 @@ function mosaic(base, spread, size = 9, n = 22) {
   return `url(${c.toDataURL()})`;
 }
 const root = document.documentElement.style;
-root.setProperty('--floor', mosaic([200, 12, 90], 7));
+root.setProperty('--floor', mosaic([200, 12, 91], 3));
 root.setProperty('--blue-cubes', mosaic([215, 58, 36], 12));
 root.setProperty('--red-cubes', mosaic([338, 56, 31], 12));
 
@@ -141,7 +141,7 @@ function dexScreen() {
   return `<div class="dex"><div class="dexhead"><h2>Creature Dex</h2>${seg('part', [['creatures', `Creatures (${Object.keys(CREATURES).length})`], ['bosses', `Bosses (${Object.keys(BOSSES).length})`], ['joint', 'Joint attacks']], dex.part)}</div>
   ${dex.part === 'joint' ? `<div class="jointpage">${jointBook(G.jtype || 'Fire')}</div></div>` : `
   <div class="tools"><label class="pick find"><span>Search</span><input type="search" data-dex="q" data-k="dex-q" value="${dex.q.replace(/[&<>"]/g, '')}" placeholder="Name, move or ability"></label>${Object.entries(FILTERS).filter(([k]) => !boss || k !== 'arrows').map(([k, x]) => pick1(k, x[0], x[1], dex[k])).join('')}
-    ${pick1('sort', 'Sort by', Object.entries(SORTS).map(([k, x]) => [k, x[0]]), dex.sort)}<button type="button" data-act="dexdir" data-k="dexdir">${['name', 'type'].includes(dex.sort) ? (dex.down ? 'Z to A' : 'A to Z') : dex.down ? 'High to low' : 'Low to high'}</button><button type="button" data-act="dexclear" data-k="dexclear" ${on ? '' : 'disabled'}>Clear filters</button></div>
+    ${pick1('sort', 'Sort by', Object.entries(SORTS).filter(([k]) => boss || k !== 'brk').map(([k, x]) => [k, x[0]]), dex.sort)}<button type="button" data-act="dexdir" data-k="dexdir">${['name', 'type'].includes(dex.sort) ? (dex.down ? 'Z to A' : 'A to Z') : dex.down ? 'High to low' : 'Low to high'}</button><button type="button" data-act="dexclear" data-k="dexclear" ${on ? '' : 'disabled'}>Clear filters</button></div>
   <div class="dexmain"><section class="roster" aria-label="${boss ? 'Bosses' : 'Creatures'}"><div class="cards" id="dexcards">${dexCards()}</div></section>
   <section class="detail">${head(f)}${sheet(f)}</section></div></div>`}`;
 }
@@ -174,11 +174,11 @@ const waitScreen = () => { const o = net.view?.players[1 - G.me]; return `<div c
 const hpClass = c => (c.hp / c.max > .5 ? '' : c.hp / c.max > .25 ? 'mid' : 'low');
 const fxList = u => Object.keys(u.fx).filter(k => k !== 'clay');
 const bad = k => E.HARMFUL.includes(k);
-const fxIcon = k => `<span class="fxi ${bad(k) ? 'bad' : ''}">${icon('fx-' + k)}</span>`;
+const fxIcon = k => `<span data-fx="${k}" class="fxi ${bad(k) ? 'bad' : ''}">${icon('fx-' + k)}</span>`;
 // One icon for each effect on a creature. Harmful ones come first, so they stay in view when space runs out.
 const fxIcons = (u, most, small) => {
   const all = Object.keys(u.fx).sort((a, b) => bad(b) - bad(a)), cut = n => (all.length > n ? n - 1 : all.length), wide = cut(most), slim = cut(small);
-  const rest = (n, cls) => (n < all.length ? `<span class="fxi more ${cls}">+${all.length - n}</span>` : '');
+  const rest = (n, cls) => (n < all.length ? `<span class="fxi extra ${cls}">+${all.length - n}</span>` : '');
   return all.slice(0, wide).map((k, i) => (i < slim ? fxIcon(k) : fxIcon(k).replace('class="fxi', 'class="fxi roomy'))).join('') + rest(wide, 'roomy') + rest(slim, 'slim');
 };
 // What just landed in one lane. News follows a creature that has moved since, and never repeats itself.
@@ -192,15 +192,15 @@ function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, se
     const ground = Object.keys(t).filter(k => k !== 'left'), told = newsIn(s, news, p, l), hidden = dmg.filter(x => us.some(y => y.uid === x.uid));
     const threat = p !== top && s.intent && s.intent.kind === 'cols' && s.intent.lanes.includes(l);
     const say1 = [`${two() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}${Object.keys(x.fx).map(k => `, ${E.FX_TEXT[k][0]}`).join('')}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
-    const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${E.nameOf(x)}</span>${us.length > 1 ? `<span class="pfx">${fxIcons(x, 3, 2)}</span>` : ''}</span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
-    return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${us.length > 2 ? 'stack3' : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''}"
+    const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${E.nameOf(x)}</span>${us.length > 1 ? `<span class="pfx" data-fxof="${x.uid}">${fxIcons(x, 3, 2)}</span>` : ''}</span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
+    return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${us.length > 2 ? 'stack3' : ''} ${u ? `z-${d.weak}` : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''}"
       ${boss ? 'style="grid-column:span 3"' : ''} data-act="${act}" data-p="${p}" data-q="${boss ? 2 : l}" data-k="t-${p}-${l}" aria-label="${say1}">
       ${ground.length ? `<span class="terrain">${ground.map(k => icon({ fire: 'Fire', puddle: 'puddle', ice: 'ice', light: 'Light', dark: 'Dark', block: 'wall' }[k], { fire: t.fire?.hell ? 'c-hell' : 'c-Fire', puddle: 'c-Water', ice: 'c-ice', light: 'c-Light', dark: 'c-Dark', block: '' }[k])).join('')}</span>` : ''}
-      ${t.block ? icon('wall', 'wallfig') : ''}<span class="ln">${l + 1}</span>
+      ${t.block ? icon('wall', 'wallfig') : ''}
       ${u ? `<span class="body"><span class="fig" data-fig="${u.uid}">${icon(u.id)}</span>${us.slice(1).map((x, i) => `<span class="fig2 f${i}" data-fig="${x.uid}">${icon(x.id)}</span>`).join('')}
         <span class="guard w-${d.weak} ${u.fx.steady ? 'held' : ''} ${cast[u.uid]?.spot ? 'cut' : ''}" title="Weak spot: ${d.weak}">${pips(u.brk, d.brk)}</span>${boss ? '' : arrowsIcon(d.arrows, p === top)}
         ${u.broken ? '<span class="tagline">Broken</span>' : u.fx.stone ? '<span class="tagline">Stone</span>' : u.winding ? '<span class="tagline">Winding up</span>' : ''}
-        ${us.length === 1 && Object.keys(u.fx).length ? `<span class="fxn">${fxIcons(u, 6, 3)}</span>` : ''}</span><span class="plates">${us.map(plate).join('')}</span>` : ''}
+        ${us.length === 1 && Object.keys(u.fx).length ? `<span class="fxn" data-fxof="${u.uid}">${fxIcons(u, 6, 3)}</span>` : ''}</span><span class="plates">${us.map(plate).join('')}</span>` : ''}
       ${m.badge ? `<span class="badge ${told.length ? 'brief' : ''}">${m.badge}</span>` : ''}
       ${us.map(x => cast[x.uid]).filter(Boolean).map(c => `<span class="cast ${c.mult > 1 ? 'weak' : c.mult < 1 ? 'resist' : ''}">${c.ko ? 'KO' : c.amount}${c.broke ? `${icon('broken')}` : ''}</span>`).slice(0, 1).join('')}
       ${hidden.length ? `<span class="dmgs ${told.length ? 'brief' : ''}">${hidden.map(x => `<span class="dmg ${x.mult > 1 ? 'weak' : x.mult < 1 ? 'resist' : ''}">${x.amount || !x.missed ? `-${x.amount}` : 'Miss'}${x.crit ? '<b>CRITICAL!</b>' : ''}${!x.amount ? '' : x.mult > 1 ? '<b>WEAK!</b>' : x.mult < 1 ? '<b>RESIST!</b>' : ''}${x.broke ? '<b class="brk">BREAK!</b>' : ''}</span>`).join('')}</span>` : ''}
@@ -209,7 +209,7 @@ function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, se
   const row = p => { const b = E.active(s, p).some(u => E.dataOf(u).boss); return `<div class="row s${p}" role="group" aria-label="${sideName(p)}">${LANES.filter(l => !b || ![1, 3].includes(l)).map(l => tile(p, l)).join('')}</div>`; };
   const strip = p => { const res = E.reserve(s, p), out = s.units.filter(u => u.owner === p && u.ko), it = p === 1 && s.intent; return `<div class="strip"><b class="t${p}">${sideName(p)}</b>${it ? `<span class="intent">Next: <b>${it.name}</b>${it.charge ? (it.wound ? ', now' : ', winds up first') : ''}</span>` : ''}${s.waves && p === 1 ? `<span>${s.waves > 3 ? 'Boss' : 'Wave'} ${s.wave} of ${s.waves}</span>` : ''}
     ${res.map(u => `<button type="button" class="chip" data-act="info" data-side="${p}" data-uid="${u.uid}" data-k="i-${u.uid}">${icon(u.id)}<span>${u.hp} HP in reserve</span></button>`).join('')}${out.length ? `<span class="outs" aria-label="${out.length} knocked out">${out.map(u => icon(u.id)).join('')}</span>` : ''}</div>`; };
-  return `<div class="board">${strip(top)}${row(top)}<div class="gap" aria-hidden="true">${lines ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines}</svg>` : ''}</div>${row(1 - top)}${strip(1 - top)}</div>`;
+  return `<div class="board">${strip(top)}${row(top)}<div class="gap" aria-hidden="true">${lines ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines}</svg>` : ''}${LANES.map(l => `<span>${l + 1}</span>`).join('')}</div>${row(1 - top)}${strip(1 - top)}</div>`;
 }
 const topSide = () => (two() ? 1 : 1 - G.me);
 
@@ -301,14 +301,14 @@ function planPanel(x) {
   else info = `<p class="do">Pick a move for ${E.nameOf(u)}, or drag it to another lane.</p>`;
   if (able && u.fx.stuck) info += '<p>Stuck: it cannot swap out or split from a partner this turn.</p>';
   if (able && !lead && u.fx.rooted && u.id !== 'pegasus') info += '<p>Held: it cannot change lanes this turn.</p>';
-  info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li>${fxIcon(k)} <b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}. Hold any creature to see its stats.</p></div>`;
+  info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li>${fxIcon(k)} <b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}.</p></div>`;
   const waiting = us.filter(y => E.canAct(y) && !y.lead && !legalOrders().act[y.uid]).length;
   return `<h2>Round ${s.round}. ${two() ? `${sideName(p)}'s turn` : 'Your turn'}</h2>
     <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${E.nameOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
     <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.power ? `${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
     ${middle(info)}
-    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split">${icon('split')}<span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}">${icon('join')}<span>Join ${E.nameOf(y)}<i class="${waitWith(m, y, u.uid) ? 'wait' : ''}">${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
-      ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}>${icon('swap')}<span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${E.nameOf(res)}`}</span></button>` : ''}
+    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split"><span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}"><span>Join ${E.nameOf(y)}<i class="${waitWith(m, y, u.uid) ? 'wait' : ''}">${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
+      ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}><span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${E.nameOf(res)}`}</span></button>` : ''}
       <button type="button" class="main" data-act="lock" data-k="lock">${waiting && waiting < us.length ? `End turn<small>${waiting} without orders</small>` : 'End turn'}</button></div>`;
 }
 
@@ -356,7 +356,7 @@ function drawPlay() {
 }
 async function playFrom(i) {
   const me = ++playing, ok = () => me === playing && G.screen === 'battle' && G.phase === 'play';
-  const pause = async ms => { await new Promise(r => setTimeout(r, fast ? ms / 2 : ms)); while (ok() && dlg.open) await new Promise(r => setTimeout(r, 150)); };
+  const pause = async ms => { await new Promise(r => setTimeout(r, fast ? ms / 2 : ms)); while (ok() && (dlg.open || tipFor === 'tap')) await new Promise(r => setTimeout(r, 150)); };
   for (; ok() && i < G.events.length; i++) {
     G.at = i; G.stage = 'act';
     const e = G.events[i], prev = i > 0 ? G.events[i - 1].view : G.before;
@@ -402,7 +402,7 @@ function glide(was, ms = 460) {
 let dropFrom = null;    // where a dragged creature was let go, so it settles from there
 function putBoard(html) {
   const was = spots(); if (dropFrom) { was.set('f' + dropFrom.uid, dropFrom.rect); was.delete('p' + dropFrom.uid); dropFrom = null; }
-  const b = $('#b-board'); if (b._html === html) return; b._html = null; patch('b-board', html); glide(was);
+  const b = $('#b-board'); if (b._html === html) return; if (tipFor === 'hover') hideTip(); b._html = null; patch('b-board', html); glide(was);
 }
 function drawBattle() {
   if (!$('#battle')) app.innerHTML = battleShell();
@@ -531,7 +531,7 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <h3>Your turn</h3><p>Sides take turns. First move: drag any creature to any open lane, or tap it and tap the lane. Drop it on an ally to start a joint attack, with the ally as leader. Drag your reserve onto a creature to swap them. Press and hold any creature, on either side, to see its stats, or use the Stats button. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
   <h3>Attacks</h3><p>Each creature has a basic attack that follows its arrows, a skill with a cooldown, and a special. The special charges when the creature lands attacks, gets hit, or uses certain skills. Creatures attack with whichever is higher, physical or special attack, against the matching defense. Any attack has a 10% chance of a critical hit for 50% more damage.</p>
   <h3>Effects</h3><p>A creature shows an icon for every effect on it: red for harmful, green for helpful.</p><ul class="fxs glossary">${[...E.HARMFUL, ...Object.keys(E.FX_TEXT).filter(k => !bad(k))].map(k => `<li>${fxIcon(k)} <b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>
-  <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. One attack takes one stud from a creature, even a joint attack, unless its effect says it takes more. Against a boss, every creature in a joint attack takes a stud. When the studs run out the creature is broken: it takes 30% more damage and cannot act on its next turn, though it can still move. After it recovers it is steady, and its break bar cannot drop until its next turn ends.</p>
+  <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. One attack takes one stud from a creature, even a joint attack, unless its effect says it takes more. Against a boss, every creature in a joint attack takes a stud. Every creature has ${RULES.brk} studs, and bosses have more. When the studs run out the creature is broken: it takes 30% more damage and cannot act on its next turn, though it can still move. After it recovers it is steady, and its break bar cannot drop until its next turn ends.</p>
   <h3>Joint attacks</h3><p>A creature can join an ally in its lane. They attack together with the leader's arrows and the leader's kind of attack, physical or special. They stay together until you split them, and an enemy hit on that lane hits everyone in it. One arrow can lead 2 partners, two arrows can lead 1, three arrows cannot lead.</p>
   <h3>Types</h3>${typeWheel()}${WHEEL_KEY}
   <h3>Joint attack effects</h3><p>With one partner, the attack has the leader's type and an effect from the partner's type. Fire leading Water makes Steam Burst, and Water leading Fire makes Scald. Three different types make a trio attack, which is the same whoever leads. It strikes with whichever of its types does best against the target, or the leader's type if none does better. After an effect triggers, the creatures involved cannot trigger another for ${RULES.jointCd} turns, or ${RULES.trioCd} after a trio, but they can still attack together for damage. The Types button in battle and the Creature Dex list every one.</p>
@@ -563,6 +563,27 @@ function placeAt(id, q) {
   else if (me.lane == null && t.filter(x => x.lane != null).length >= 3) G.msg = `Drop ${CREATURES[me.id].name} on a creature to trade places with it.`;
   else me.lane = q;
 }
+
+/* ---------- what an effect badge means ---------- */
+// Pointing at a badge explains that effect. Tapping a creature's badges explains all of them and holds playback until you tap away.
+const tipBox = document.createElement('div'); tipBox.id = 'fxtip'; tipBox.setAttribute('role', 'tooltip'); tipBox.hidden = true; document.body.append(tipBox);
+let tipUid = null, tipFor = null;   // null, 'hover' or 'tap'
+function hideTip() { tipBox.hidden = true; tipFor = null; }
+function showTip(group, only, how) {
+  const u = nowState().units.find(x => x.uid === group.dataset.fxof); if (!u) return;
+  const keys = Object.keys(u.fx).filter(k => !only || k === only).sort((a, b) => bad(b) - bad(a)); if (!keys.length) return;
+  tipBox.innerHTML = `${only ? '' : `<h3>${E.nameOf(u)}</h3>`}${keys.map(k => { const n = u.fx[k].left; return `<div>${fxIcon(k)}<p><b>${E.FX_TEXT[k][0]}</b>${n < 90 ? ` <small>${n} turn${n > 1 ? 's' : ''} left</small>` : ''}<br>${E.FX_TEXT[k][1]}.</p></div>`; }).join('')}`;
+  tipBox.hidden = false; tipFor = how; tipUid = u.uid;
+  const a = (only ? group.querySelector(`[data-fx="${only}"]`) || group : group).getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight, over = a.top - h - 8;
+  tipBox.style.left = `${Math.max(6, Math.min(innerWidth - w - 6, a.left + a.width / 2 - w / 2))}px`;
+  tipBox.style.top = `${Math.max(6, Math.min(innerHeight - h - 6, over >= 6 ? over : a.bottom + 8))}px`;
+}
+document.addEventListener('pointerover', e => { if (e.pointerType !== 'mouse' || tipFor === 'tap' || drag?.ghost) return; const b = e.target.closest?.('#b-board .fxi'), g = b?.closest('[data-fxof]'); if (g) showTip(g, b.dataset.fx, 'hover'); else if (tipFor) hideTip(); });
+document.addEventListener('pointerdown', e => { if (tipFor) { const again = tipFor === 'tap' && (tipBox.contains(e.target) || e.target.closest?.('[data-fxof]')?.dataset.fxof === tipUid); hideTip(); tipSkip = !!again; } else tipSkip = false; }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && tipFor) hideTip(); });
+let tipSkip = false;   // tapping open badges again closes them
+// A tap on badges, unless you are picking a target there.
+function badgeTap(e) { const g = e.target.closest?.('#b-board [data-fxof]'); if (!g || g.closest('.pickable')) return false; if (!tipSkip) showTip(g, null, 'tap'); return true; }
 
 /* ---------- dragging ---------- */
 let drag = null, eatClick = false;
@@ -643,7 +664,7 @@ const ACT = {
   quit: () => { dlg.close(); goHome(); },
   mode: d => { const m = d.id; if (m === 'dex') { dex = freshDex(); G.screen = 'dex'; } else if (m === 'online') { G.screen = 'lobby'; G.msg = ''; } else { G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m) }; const last = store.get('team', null); if (last && !E.teamError(last)) G.teams[0] = last; } render(); },
   level: d => { level = d.id; store.set('level', level); render(); },
-  part: d => { dex.part = d.id; dex.arrows = ''; if (d.id === 'joint') return render(); const l = dexList(); if (!l.some(c => c.id === G.focus)) G.focus = (l[0] || Object.values(d.id === 'bosses' ? BOSSES : CREATURES)[0]).id; render(); },
+  part: d => { dex.part = d.id; if (d.id !== 'bosses' && dex.sort === 'brk') dex.sort = 'no'; dex.arrows = ''; if (d.id === 'joint') return render(); const l = dexList(); if (!l.some(c => c.id === G.focus)) G.focus = (l[0] || Object.values(d.id === 'bosses' ? BOSSES : CREATURES)[0]).id; render(); },
   dexdir: () => { dex.down = !dex.down; render(); },
   dexclear: () => { dex = { ...freshDex(), part: dex.part, sort: dex.sort, down: dex.down }; render(); },
   types: () => { if (G.phase === 'plan' && G.screen === 'battle') G.jtype = E.dataOf(E.get(G.state, G.sel)).type; typesDialog(); },
@@ -700,7 +721,7 @@ const ACT = {
   newteam: async () => { if (G.mode === 'online') { try { await call('team', { team: null }); } catch { goHome(); } return; } const m = G.mode, t = G.teams; G = { ...fresh(), mode: m, screen: 'setup', names: savedNames(m), teams: m === 'two' ? t : [t[0], []] }; render(); },
   log: () => openDialog(`<h2>Battle log</h2><ol class="log full">${G.log.map(x => (x.turn ? `<li class="turn">${x.text}</li>` : `<li>${x.text}</li>`)).join('')}</ol>`),
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });
+document.addEventListener('click', e => { if (badgeTap(e)) return; const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act]?.(b.dataset); else if (e.target === dlg) dlg.close(); });
 document.addEventListener('input', e => { if ('name' in e.target.dataset) { G.names[G.p] = cleanName(e.target.value); store.set(nameKey(), G.names[G.p]); return; } const k = e.target.dataset.dex; if (k !== 'q') return; dex.q = e.target.value; $('#dexcards').innerHTML = dexCards(); const c = $('[data-k=dexclear]'); c.disabled = !['q', ...Object.keys(FILTERS)].some(x => dex[x]); });
 document.addEventListener('change', e => { const k = e.target.dataset.dex; if (!k || k === 'q') return; dex[k] = e.target.value; if (k === 'sort') dex.down = !['no', 'name', 'type'].includes(dex.sort); const l = dexList(); if (l.length && !l.some(c => c.id === G.focus)) G.focus = l[0].id; render(); });
 document.addEventListener('submit', async e => { if (!e.target.dataset.form) return; e.preventDefault(); const code = new FormData(e.target).get('code').trim().toUpperCase(); G.code = code; try { connect(await call('join', { code })); } catch (x) { G.msg = x.message; render(); } });
