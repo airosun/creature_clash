@@ -175,7 +175,7 @@ function setupScreen() {
     ${draft && G.msg ? `<p class="err" role="alert">${G.msg}</p>` : ''}
     ${G.mode === 'cpu' && !form || G.mode === 'waves' ? `<h3>Difficulty</h3>${levels()}` : ''}
     <button type="button" class="main wide" data-act="ready" data-k="ready" ${err ? 'disabled' : ''}>${go}</button>
-    ${err ? `<p class="hint">${draft ? `${ids.length} of ${POOL_SIZE} picked.` : err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">${draft ? 'Fill with random creatures' : 'Fill with a random team'}</button></section></div>`;
+    ${err ? `<p class="hint">${draft ? `${ids.length} of ${POOL_SIZE} picked.` : err}</p>` : ''}<button type="button" class="wide" data-act="random" data-k="random">${draft ? 'Fill with random creatures' : 'Fill with a random team'}</button><button type="button" class="wide" data-act="clearall" data-k="clearall" ${ids.length ? '' : 'disabled'}>Clear all</button></section></div>`;
 }
 // Both sixes, side by side, the moment they are locked in.
 const revealScreen = () => { const me = two() ? 0 : G.me, order = [me, 1 - me], who = p => (!two() && p === G.me ? 'Your 6' : `${foeName(p)}'s 6`);
@@ -710,6 +710,7 @@ const ACT = {
   focus: d => { G.focus = d.id; G.msg = ''; render(); if (innerWidth <= 760 && $('.detail')) $('.detail').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); },
   toggle: () => { const had = picked().length; flipPick(); if (innerWidth <= 760 && picked().length > had) $(picked().length === most() ? '.lineup' : '.roster').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); },
   place: d => { placeAt(G.focus, +d.q); render(); },
+  clearall: () => { (G.step === 'draft' ? G.pools : G.teams)[G.p].length = 0; G.msg = ''; render(); },
   random: () => { if (G.step === 'draft') { const p = G.pools[G.p]; if (p.length >= POOL_SIZE) p.length = 0; for (const id of randomPool().concat(randomPool(), Object.keys(CREATURES))) if (p.length < POOL_SIZE && !p.includes(id)) p.push(id); G.focus = p[0]; return render(); } const t = G.teams[G.p]; if (t.length >= TEAM_SIZE) t.length = 0; fillRandom(t, G.step === 'form' ? G.pools[G.p] : Object.keys(CREATURES)); G.focus = t[0].id; render(); },
   ready: async () => {
     const t = G.teams[G.p], pool = G.pools[G.p], draft = G.step === 'draft'; if (setupError()) return;
