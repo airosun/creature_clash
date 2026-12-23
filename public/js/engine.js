@@ -125,6 +125,19 @@ export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = stat
   if (types.includes('Dark') && (la.dark || lb.dark)) m *= R.glow;
   return Math.max(1, Math.round(R.scale * power * atk / def * m));
 }
+// Stats after everything acting on the creature right now. Attack includes effects that raise or lower its damage.
+export function liveStats(u) {
+  const d = dataOf(u);
+  let a = u.pow, g = 1;
+  if (has(u, 'might')) a *= 1 + u.fx.might.val;
+  if (has(u, 'weaken') || has(u, 'charm')) a *= R.weaken;
+  if (has(u, 'blind')) a *= R.blind;
+  if (u.id === 'dragon') a *= 1 + u.hoard * R.hoardStep;
+  if (u.id === 'hydra') a *= 1 + Math.min(3, Math.floor((1 - u.hp / u.max) * 4)) * R.hydraStep;
+  if (has(u, 'guard')) g *= R.guard;
+  if (has(u, 'defDown')) g *= R.defDown;
+  return { pa: Math.round(d.pa * a), sa: Math.round(d.sa * a), pd: Math.round(d.pd * g), sd: Math.round(d.sd * g) };
+}
 export const moveOf = (u, kind) => dataOf(u)[kind];
 // Enemy lanes a move covers when used from a lane. Null means the player has to choose, or chance does.
 export function aimLanes(u, mv, target = null, lane = u.lane) {

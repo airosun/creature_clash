@@ -74,16 +74,16 @@ function typeWheel(focus = null) {
   const bonds = [0, 1, 2].map(i => { const a = pos(i), b = pos(i + 3); return `<path class="bond ${focus && ![TYPE_NAMES[i], TYPE_NAMES[i + 3]].includes(focus) ? 'dim' : ''}" d="M${a}L${b}"/>`; }).join('');
   return `<svg class="wheel" viewBox="0 0 260 256" role="img" aria-label="Type chart. ${TYPE_NAMES.map(t => `${t} beats ${TYPES[t].beats} and has synergy with ${TYPES[t].synergy}`).join('. ')}.">${bonds}${arrows}${TYPE_NAMES.map((t, i) => { const [x, y] = pos(i); return `<g class="node ${t === focus ? 'me' : ''}" style="color:var(--${t})"><circle cx="${x}" cy="${y}" r="28"/><g class="ic"><svg x="${x - 13}" y="${y - 20}" width="26" height="26">${icon(t)}</svg></g><text x="${x}" y="${y + 19}">${t}</text></g>`; }).join('')}</svg>`;
 }
-function sheet(c, full = true) {
+function sheet(c, live = null) {
   const t = TYPES[c.type], syn = synergyOf(c.type, t.synergy);
-  const stat = (n, v, on) => `<div class="${on ? 'pref' : ''}"><dt>${n}</dt><dd>${v}</dd></div>`;
-  return `<dl class="stats">${stat('HP', c.hp)}${stat(`${icon('phys')} Physical attack`, c.pa, c.stat === 'p')}${stat(`${icon('spec')} Special attack`, c.sa, c.stat === 's')}${stat(`${icon('phys')} Physical defense`, c.pd)}${stat(`${icon('spec')} Special defense`, c.sd)}</dl>
+  const stat = (n, k, on) => { const now = live?.[k] ?? c[k], d = k === 'hp' ? 0 : now - c[k]; return `<div class="${on ? 'pref' : ''}"><dt>${n}</dt><dd>${now}${k === 'hp' && live ? `<small>of ${live.max}</small>` : d ? `<small class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d}</small>` : ''}</dd></div>`; };
+  return `<dl class="stats">${stat('HP', 'hp')}${stat(`${icon('phys')} Physical attack`, 'pa', c.stat === 'p')}${stat(`${icon('spec')} Special attack`, 'sa', c.stat === 's')}${stat(`${icon('phys')} Physical defense`, 'pd')}${stat(`${icon('spec')} Special defense`, 'sd')}</dl>
   <p class="hint">Attacks with its ${c.stat === 'p' ? 'physical' : 'special'} attack, the higher of the two.</p>
   <div class="facts">${c.boss ? '' : `<div><h3>Attack arrows</h3><div class="fact">${arrowsIcon(c.arrows)}<p>${cap(arrowText(c))}. ${c.boss ? '' : ['', 'Can lead 2 partners.', 'Can lead 1 partner.', 'Cannot lead a joint attack.'][c.arrows.length]}</p></div></div>`}
     <div><h3>Weak spot</h3><div class="fact"><span class="spot spot-${c.weak}">${icon(c.id)}</span><p>${cap(c.weak)}. Breaks after ${c.brk} hits there.</p></div></div>
     <div class="typefact"><div><h3>Type</h3><ul><li>${typeTag(c.type)}</li><li>Beats ${typeTag(t.beats)}</li><li>Weak to ${typeTag(t.weakTo)}</li><li>Synergy with ${typeTag(t.synergy)}</li></ul></div>${typeWheel(c.type)}</div></div>
   <p class="abil"><b>${c.ability.name}.</b> ${c.ability.text}</p>
-  ${full && !c.boss ? `<div class="kit">${KINDS.map(k => `<div class="mvcard">${aimIcon(c, c[k])}<div><b>${c[k].name}</b> <span class="kind">${KIND_NAME[k]}</span><p>${moveFacts(c[k])} ${c[k].text}</p></div></div>`).join('')}</div>${syn ? `<p class="hint">Joint attack with a ${t.synergy} creature: <b>${syn.name}</b>. ${syn.text}</p>` : ''}` : ''}
+  ${!c.boss ? `<div class="kit">${KINDS.map(k => `<div class="mvcard">${aimIcon(c, c[k])}<div><b>${c[k].name}</b> <span class="kind">${KIND_NAME[k]}</span><p>${moveFacts(c[k])} ${c[k].text}</p></div></div>`).join('')}</div>${syn ? `<p class="hint">Joint attack with a ${t.synergy} creature: <b>${syn.name}</b>. ${syn.text}</p>` : ''}` : ''}
   ${c.boss ? `<div class="kit">${[...c.p1, ...c.p2.filter(m => !c.p1.some(x => x.name === m.name)), c.ult].map(m => `<div class="mvcard one"><div><b>${m.name}</b> <span class="kind">${m.charge ? 'Winds up first' : c.p1.includes(m) ? '' : 'Below half HP'}</span><p>${bossMove(m)}</p></div></div>`).join('')}</div>` : ''}`;
 }
 const bossMove = m => `${m.power} power. ${m.kind === 'all' ? 'Hits every lane' : m.kind === 'pick' ? (m.low ? 'Hits the creature with the least HP' : `Hits ${m.n} creature${m.n > 1 ? 's' : ''} wherever they stand`) : `Hits ${m.w} lane${m.w > 1 ? 's' : ''}, shown in advance`}.${m.inflict ? ` Causes ${m.inflict.map(x => E.FX_TEXT[x[0]][0].toLowerCase()).join(' and ')}.` : ''}${m.ground ? ` Leaves ${{ fire: 'fire', ice: 'ice', puddle: 'puddles' }[m.ground[0]]}.` : ''}`;
@@ -264,20 +264,20 @@ function planPanel(x) {
   } else if (mv) info = `<p class="do">${mv.name}. ${a.target == null && aimWord[mv.aim] || moveFacts(mv)}</p><p>${mv.text || `${E.statOf(u) === 'p' ? 'Physical' : 'Special'} ${d.type} attack.`}</p>`;
   else info = `<p class="do">Pick a move for ${E.nameOf(u)}, or drag it to another lane.</p>`;
   if (able && !lead && u.fx.rooted) info += '<p>Held: it cannot change lanes this turn.</p>';
-  info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li><b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}. Tap any creature on the board to read about it.</p></div>`;
+  info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li><b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}. Hold any creature to see its stats.</p></div>`;
   const waiting = us.filter(y => E.canAct(y) && !y.lead && !legalOrders().act[y.uid]).length;
   return `<h2>Round ${s.round}. ${two() ? `${sideName(p)}'s turn` : 'Your turn'}</h2>
     <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${E.nameOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
     <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.power ? `${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
-    ${middle(info, E.dataOf(u).type)}
+    ${middle(info)}
     <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split">${icon('split')}<span>Split off</span></button>` : ''}${joinable.map(y => { const sy = synergyOf(d.type, E.dataOf(y).type); return `<button type="button" class="alt ${sy ? 'syn' : ''}" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}">${icon('join')}<span>Join ${E.nameOf(y)}${sy ? '<i>Synergy</i>' : ''}</span></button>`; }).join('')}
       ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}>${icon('swap')}<span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${E.nameOf(res)}`}</span></button>` : ''}
       <button type="button" class="main" data-act="lock" data-k="lock">${waiting && waiting < us.length ? `End turn<small>${waiting} without orders</small>` : 'End turn'}</button></div>`;
 }
 
-// The middle of the panel: details, the type wheel and the log. Small screens show details or the log, one at a time.
-const typeKey = t => (t ? `<h3>${typeTag(t)}</h3><ul><li>Beats ${typeTag(TYPES[t].beats)}</li><li>Weak to ${typeTag(TYPES[t].weakTo)}</li><li>Synergy with ${typeTag(TYPES[t].synergy)}</li></ul>` : '<h3>Types</h3><p>An arrow points at the type it beats. Dotted lines join synergy types.</p>');
-const middle = (info, type) => `<div class="mid ${G.showLog && !G.msg ? 'showlog' : ''}">${info == null ? '' : `<div class="aimbox">${info}</div>`}<div class="wheelbox">${info == null ? `<div class="keybox">${typeKey(type)}</div>` : ''}<button type="button" class="wheelbtn" data-act="types" data-k="types" aria-label="Type chart">${typeWheel(type)}</button>${info == null ? '' : `<button type="button" class="logbtn ${G.showLog ? 'on' : ''}" data-act="showlog" data-k="showlog" aria-pressed="${!!G.showLog}">${G.showLog ? 'Details' : 'Log'}</button>`}</div>
+// The middle of the panel: details, buttons for stats and the type chart, and the log. Small screens show details or the log, one at a time.
+const middle = info => `<div class="mid ${G.showLog && !G.msg ? 'showlog' : ''}">${info == null ? '' : `<div class="aimbox">${info}</div>`}
+  <div class="tools2"><button type="button" data-act="stats" data-k="stats">${icon('stats')}<span>Stats</span></button><button type="button" data-act="types" data-k="types">${icon('cycle')}<span>Types</span></button>${info == null ? '' : `<button type="button" class="logbtn ${G.showLog ? 'on' : ''}" data-act="showlog" data-k="showlog" aria-pressed="${!!G.showLog}"><span>${G.showLog ? 'Details' : 'Log'}</span></button>`}</div>
   <div class="logbox"><h3>Battle log</h3><ol class="log" id="p-log" tabindex="0" aria-label="Battle log"></ol></div></div>`;
 let logSeen = 0;
 function drawLog(rows = G.log) {
@@ -312,10 +312,9 @@ function drawPlay() {
   $('#b-cap').hidden = false; if (patch('b-cap', cap1)) fitCaption();
   const v = shownView();
   putBoard(board({ ...v }, { marks, dmg: done ? e?.dmg || [] : [], actor: e?.actor, act: 'peek', top: topSide() }));
-  if (!$('#b-panel .controls')) { $('#b-panel')._html = null; patch('b-panel', `<h2>${G.playTitle}</h2><ol class="order" id="p-order"></ol>${middle(null, null)}<div class="controls" id="p-ctl"></div>`); }
+  if (!$('#b-panel .controls')) { $('#b-panel')._html = null; patch('b-panel', `<h2>${G.playTitle}</h2><ol class="order" id="p-order"></ol>${middle(null)}<div class="controls" id="p-ctl"></div>`); }
   patch('p-order', orderBar());
   patch('p-ctl', `<button type="button" data-act="auto" data-k="auto">${auto ? 'Pause' : 'Play'}</button><button type="button" data-act="next" data-k="next">Next</button><button type="button" data-act="fast" data-k="fast" class="${fast ? 'on' : ''}" aria-pressed="${fast}">Fast</button><button type="button" data-act="end" data-k="end">Skip</button>`);
-  const w = G.stage === 'done' || e?.move || e?.joint ? e?.type || e?.types?.[0] : null; const box = $('.wheelbtn'); if (box._t !== w) { box._t = w; box.innerHTML = typeWheel(w); $('.keybox').innerHTML = typeKey(w); }
   drawLog(G.log.slice(0, G.logBase + 1 + (done ? G.at + 1 : G.at)));
 }
 async function playFrom(i) {
@@ -339,7 +338,7 @@ async function playFrom(i) {
   }
   if (ok()) next();
 }
-function waitPanel() { const o = net?.view?.players[1 - G.me]; return `<h2>Round ${G.state.round}. Opponent's turn</h2><p class="do">${o?.here ? 'Your opponent is planning.' : 'Your opponent has lost connection. The battle continues when they come back.'}</p>${middle(null, null)}`; }
+function waitPanel() { const o = net?.view?.players[1 - G.me]; return `<h2>Round ${G.state.round}. Opponent's turn</h2><p class="do">${o?.here ? 'Your opponent is planning.' : 'Your opponent has lost connection. The battle continues when they come back.'}</p>${middle(null)}`; }
 function overPanel() {
   const s = G.state, w = s.winner, all = s.units.filter(u => u.owner === G.me || !s.waves), top = Math.max(...all.map(u => u.st.dealt));
   const title = w === 'draw' ? 'It ends in a draw' : two() ? `${sideName(w)} wins` : w === G.me ? (s.waves ? 'You cleared every wave' : 'You win') : s.waves ? `You reached ${s.waves > 3 ? 'boss' : 'wave'} ${s.wave} of ${s.waves}` : 'You lose';
@@ -373,7 +372,7 @@ function drawBattle() {
   if (G.phase === 'play') return drawPlay();
   $('#b-cap').hidden = G.phase !== 'plan' && G.phase !== 'wait';
   if (G.phase === 'plan') { const x = planParts(); patch('b-cap', planCaption(x)); fitCaption(); putBoard(planBoard(x)); patch('b-panel', planPanel(x)); }
-  else { if (G.phase === 'wait') patch('b-cap', 'You can tap any creature to read about it.'); putBoard(board(G.phase === 'over' ? { ...G.state, intent: null } : G.state, { act: 'peek', top: topSide() })); patch('b-panel', G.phase === 'wait' ? waitPanel() : overPanel()); }
+  else { if (G.phase === 'wait') patch('b-cap', 'Tap any creature, yours or theirs, to see its stats.'); putBoard(board(G.phase === 'over' ? { ...G.state, intent: null } : G.state, { act: 'peek', top: topSide() })); patch('b-panel', G.phase === 'wait' ? waitPanel() : overPanel()); }
   drawLog();
 }
 function planCaption(x) {
@@ -420,7 +419,7 @@ function next() {
   }
   G.phase = 'plan'; G.sel = null; render();
 }
-function drawIdle() { app.innerHTML = battleShell(); document.body.classList.add('fit'); patch('b-board', board(G.state, { act: 'peek', top: topSide() })); patch('b-panel', `<h2>The enemy goes first</h2>${middle(null, null)}`); drawLog(); $('#restart').hidden = false; G.phase = 'wait2'; }
+function drawIdle() { app.innerHTML = battleShell(); document.body.classList.add('fit'); patch('b-board', board(G.state, { act: 'peek', top: topSide() })); patch('b-panel', `<h2>The enemy goes first</h2>${middle(null)}`); drawLog(); $('#restart').hidden = false; G.phase = 'wait2'; }
 
 /* ---------- online ---------- */
 async function call(fn, body = {}) {
@@ -456,14 +455,23 @@ function leave() { net?.es.close(); net = null; store.set('seat', null, 'session
 
 /* ---------- dialogs ---------- */
 function openDialog(html) { dlg.innerHTML = `<button type="button" class="quiet close" data-act="close">Close</button>${html}`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
-function infoDialog(uids, s) {
-  openDialog(uids.map(id => { const c = E.get(s, id), d = E.dataOf(c); return `<div class="detail-head"><span class="portrait">${icon(c.id)}</span><div><h2>${d.name}</h2><p>${cap(label(c))}. ${c.ko ? 'Knocked out.' : `${c.hp} of ${c.max} HP.${d.boss ? '' : ` Special ${Math.round(c.charge)}% charged.`} Break bar ${c.brk} of ${d.brk}.`}</p></div></div>
-    ${fxList(c).length ? `<ul class="fxs">${fxList(c).map(k => `<li><b>${E.FX_TEXT[k][0]}</b>, ${c.fx[k].left} turn${c.fx[k].left > 1 ? 's' : ''}. ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}${d.boss ? '' : KINDS.slice(1).map(k => (c.cd[k] ? `<p>${d[k].name} is ready in ${c.cd[k]} turn${c.cd[k] > 1 ? 's' : ''}.</p>` : '')).join('')}${sheet(d)}`; }).join('<hr>'));
+const nowState = () => (G.phase === 'plan' ? fieldNow() : G.phase === 'play' ? { ...G.state, ...shownView() } : G.state);
+// Everyone in the battle, both sides, with the chosen creature's stats as they stand right now.
+function statsDialog(uid, s = nowState()) {
+  const c = E.get(s, uid), d = E.dataOf(c), order = u => (u.ko ? 9 : u.lane ?? 8), where = u => (u.ko ? 'Out' : u.lane == null ? 'Reserve' : E.dataOf(u).boss ? 'Boss' : `Lane ${u.lane + 1}`);
+  const row = p => `<div class="who"><b class="t${p}">${sideName(p)}</b>${s.units.filter(u => u.owner === p).sort((x, y) => order(x) - order(y)).map(u => `<button type="button" data-act="info" data-uid="${u.uid}" data-k="w-${u.uid}" class="${u.uid === uid ? 'on' : ''} ${u.ko ? 'out' : ''}" aria-pressed="${u.uid === uid}">${icon(u.id)}<span>${E.nameOf(u)}</span><small>${where(u)}</small></button>`).join('')}</div>`;
+  const bits = [c.ko ? 'Knocked out' : c.lane == null ? 'In reserve' : d.boss ? 'Fills lanes 2 to 4' : `Lane ${c.lane + 1}`, !d.boss && !c.ko && `special ${Math.round(c.charge)}% charged`, !c.ko && (c.broken ? 'broken' : `break bar ${c.brk} of ${d.brk}`)].filter(Boolean).join(', ');
+  const waits = d.boss ? [] : KINDS.slice(1).filter(k => c.cd[k]).map(k => `${d[k].name} is ready in ${c.cd[k]} turn${c.cd[k] > 1 ? 's' : ''}.`);
+  openDialog(`<h2>Creature stats</h2><div class="whos">${row(topSide())}${row(1 - topSide())}</div>
+    <div class="detail-head"><span class="portrait side-b${c.owner}">${icon(c.id)}</span><div><h2>${d.name}</h2><p>${cap(label(c))}. ${bits}.</p></div></div>
+    ${fxList(c).length ? `<ul class="fxs">${fxList(c).map(k => `<li><b>${E.FX_TEXT[k][0]}</b>, ${c.fx[k].left} turn${c.fx[k].left > 1 ? 's' : ''} left. ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}${waits.length ? `<p>${waits.join(' ')}</p>` : ''}
+    ${sheet(d, { ...E.liveStats(c), hp: c.hp, max: c.max })}`);
+  dlg.querySelector(`[data-k="w-${uid}"]`)?.focus({ preventScroll: true });
 }
 function laneDialog(s, p, l) { const t = s.tiles[p][l]; openDialog(`<h2>Lane ${l + 1}</h2>${Object.keys(t).map(k => `<p>${E.LANE_TEXT[k]} ${t[k].left} turn${t[k].left > 1 ? 's' : ''} left.${t[k].hell ? ' This is hell fire, which water and ice cannot put out.' : ''}</p>`).join('') || '<p>Nothing here.</p>'}`); }
 const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <p>Knock out all 4 enemy creatures. Each side has 3 on the field and 1 in reserve, spread over 5 lanes.</p>
-  <h3>Your turn</h3><p>Sides take turns. First move: drag any creature to any open lane, or tap it and tap the lane. Drop it on an ally to start a joint attack, with the ally as leader. Drag your reserve onto a creature to swap them. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
+  <h3>Your turn</h3><p>Sides take turns. First move: drag any creature to any open lane, or tap it and tap the lane. Drop it on an ally to start a joint attack, with the ally as leader. Drag your reserve onto a creature to swap them. Press and hold any creature, on either side, to see its stats, or use the Stats button. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
   <h3>Attacks</h3><p>Each creature has a basic attack that follows its arrows, a skill with a cooldown, and a special. The special charges when the creature lands attacks, gets hit, or uses certain skills. Creatures attack with whichever is higher, physical or special attack, against the matching defense. Any attack has a 10% chance of a critical hit for 50% more damage.</p>
   <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. When the studs run out the creature is broken. It takes 30% more damage and misses its next turn.</p>
   <h3>Joint attacks</h3><p>A creature can join an ally in its lane. They attack together with the leader's arrows and the leader's kind of attack, physical or special. They stay together until you split them, and an enemy hit on that lane hits everyone in it. One arrow can lead 2 partners, two arrows can lead 1, three arrows cannot lead.</p>
@@ -557,6 +565,14 @@ document.addEventListener('pointermove', e => { if (!drag || e.pointerId !== dra
 document.addEventListener('pointerup', e => { if (drag && e.pointerId === drag.pid) endDrag(true); });
 document.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.pid) endDrag(false); });
 document.addEventListener('click', e => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+// Press and hold, or right-click, any creature on the board to read its stats.
+let hold = null;
+const holdUid = e => { if (G.screen !== 'battle' || dlg.open) return null; const f = e.target.closest?.('#b-board [data-fig], #b-board [data-plate]'), q = e.target.closest?.('#b-board .sq'); return f?.dataset.fig || f?.dataset.plate || q?.querySelector('[data-fig]')?.dataset.fig || null; };
+const stopHold = () => { clearTimeout(hold?.t); hold = null; };
+document.addEventListener('pointerdown', e => { stopHold(); const uid = !e.button && holdUid(e); if (uid) hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { hold = { done: true }; drag = null; statsDialog(uid); }, 480) }; });
+document.addEventListener('pointermove', e => { if (hold && !hold.done && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 7) stopHold(); });
+for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, () => { if (hold?.done) { eatClick = true; setTimeout(() => { eatClick = false; }, 60); } stopHold(); });
+document.addEventListener('contextmenu', e => { const uid = holdUid(e); if (uid || e.target.closest?.('#b-board')) { e.preventDefault(); if (uid && e.pointerType !== 'touch' && !hold) statsDialog(uid); } });
 document.addEventListener('dragstart', e => e.preventDefault());
 
 const ACT = {
@@ -568,7 +584,7 @@ const ACT = {
   part: d => { dex.part = d.id; dex.arrows = ''; const l = dexList(); if (!l.some(c => c.id === G.focus)) G.focus = (l[0] || Object.values(d.id === 'bosses' ? BOSSES : CREATURES)[0]).id; render(); },
   dexdir: () => { dex.down = !dex.down; render(); },
   dexclear: () => { dex = { ...freshDex(), part: dex.part, sort: dex.sort, down: dex.down }; render(); },
-  types: () => openDialog(`<h2>Type chart</h2><div class="bigwheel">${typeWheel()}</div>${WHEEL_KEY}<ul>${Object.entries(SYNERGY).map(([k, x]) => `<li><b>${x.name}</b> (${k.replace('+', ' and ')}). ${x.text}</li>`).join('')}</ul>`),
+  types: () => openDialog(`<h2>Type chart</h2><div class="bigwheel">${typeWheel(G.phase === 'plan' && G.screen === 'battle' ? E.dataOf(E.get(G.state, G.sel)).type : null)}</div>${WHEEL_KEY}<ul>${Object.entries(SYNERGY).map(([k, x]) => `<li><b>${x.name}</b> (${k.replace('+', ' and ')}). ${x.text}</li>`).join('')}</ul>`),
   showlog: () => { G.showLog = !G.showLog; G.msg = ''; render(); const l = $('#p-log'); l.scrollTop = l.scrollHeight; },
   focus: d => { G.focus = d.id; G.msg = ''; render(); if (innerWidth <= 760 && $('.detail')) $('.detail').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); },
   toggle: () => { const t = G.teams[G.p], i = t.findIndex(x => x.id === G.focus); if (i >= 0) { const [x] = t.splice(i, 1), r = t.find(y => y.lane == null); if (x.lane != null && r) r.lane = x.lane; } else if (t.length < TEAM_SIZE) addTo(t, G.focus); G.msg = ''; render(); },
@@ -595,17 +611,18 @@ const ACT = {
     if (p !== side()) {
       if (mv?.aim === 'pick') { a.target = l; return render(); }
       if (mv?.aim === 'maze' && !us.length) { const t = a.target || []; a.target = t.includes(l) ? t.filter(x => x !== l) : [...t, l].slice(-2); if (!a.target.length) delete a.target; return render(); }
-      return us.length ? infoDialog(us.map(x => x.uid), m) : Object.keys(m.tiles[p][l]).length ? laneDialog(m, p, l) : undefined;
+      return us.length ? statsDialog(us[0].uid, m) : Object.keys(m.tiles[p][l]).length ? laneDialog(m, p, l) : undefined;
     }
     if (us.length) {
       if (mv?.aim === 'ally' && a.target == null) { a.target = us[0].uid; return render(); }
-      if (us.some(x => x.uid === G.sel)) { const i = us.findIndex(x => x.uid === G.sel); if (us.length > 1) G.sel = us[(i + 1) % us.length].uid; else return infoDialog([G.sel], m); } else G.sel = us[0].uid;
+      if (us.some(x => x.uid === G.sel)) { const i = us.findIndex(x => x.uid === G.sel); if (us.length > 1) G.sel = us[(i + 1) % us.length].uid; else return statsDialog(G.sel, m); } else G.sel = us[0].uid;
       return render();
     }
     goTo(G.sel, l); render();
   },
-  peek: d => { const s = G.phase === 'play' ? { ...G.state, ...shownView() } : G.state, us = E.inLane(s, +d.p, +d.q); if (us.length) infoDialog(us.map(x => x.uid), s); else if (Object.keys(s.tiles[d.p][d.q]).length) laneDialog(s, +d.p, +d.q); },
-  info: d => infoDialog([d.uid], G.phase === 'play' ? { ...G.state, ...shownView() } : G.state),
+  peek: d => { const s = G.phase === 'play' ? { ...G.state, ...shownView() } : G.state, us = E.inLane(s, +d.p, +d.q); if (us.length) statsDialog(us[0].uid, s); else if (Object.keys(s.tiles[d.p][d.q]).length) laneDialog(s, +d.p, +d.q); },
+  info: d => statsDialog(d.uid),
+  stats: () => { const s = nowState(); statsDialog(G.phase === 'plan' ? G.sel : E.active(s, 1 - topSide())[0]?.uid || s.units[0].uid, s); },
   lock: async () => {
     const o = legalOrders(); store.set('seen', 1);
     if (G.mode !== 'online') return takeTurn(o);
