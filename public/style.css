@@ -246,3 +246,7 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(720px, 94vw); max-
 
 @media (max-width: 760px) { .seats { gap: .5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .versus { grid-column: 1 / -1; grid-row: 2; } .versus span { display: none; } .seat { padding: 6px; } .chair { min-height: 10.5rem; padding: .7rem .4rem; } .chair .person { font-size: 1.5rem; } .chair .btns button { font-size: .88rem; padding: .4rem .5rem; } .lounge-foot { grid-template-columns: minmax(0, 1fr); } .lounge-head h2 { font-size: 1.7rem; } .stands .btns { flex: 1 1 100%; } .dexplan .slots { flex: 1 1 100%; order: 3; } }
 @media (max-width: 350px) { .top { padding-inline: .5rem; } .top h1 { font-size: 1.15rem; } .top button.quiet { font-size: .88rem; padding: .4rem .3rem; } }
+/* Underground: only the top of the creature shows above a mound. */
+.sq.under .fig .icon { opacity: .5; clip-path: inset(0 0 42% 0); transform: translateY(30%); }
+.sq.under .fig { border-bottom: 5px solid #8a662b; border-radius: 0 0 45% 45% / 0 0 10px 10px; }
+@media (min-width: 700px) { .frieze { grid-template-columns: repeat(10, 1fr); } .frieze span { aspect-ratio: 1.6; font-size: 2.6rem; } }

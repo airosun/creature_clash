@@ -5,6 +5,7 @@
 //   heal: share of damage healed   healAll: share of max HP for every ally on the field   cleanse: clears harmful effects from attackers
 //   gain / drain: special charge given to attackers / taken from creatures hit   brk: extra from the break bar on a weak spot
 //   splash: share of damage to the lanes beside   bounce: share of damage to one other enemy   pierce: share of defense ignored
+//   quake: also hits creatures that are underground
 //   crit: added critical chance   buff: [effect, turns, value] on attackers   strip: removes helpful effects   hasten: cooldown turns removed
 export const PAIRS = {
   Water: {
@@ -26,7 +27,7 @@ export const PAIRS = {
   Earth: {
     Water: { name: 'Quicksand', inflict: [['rooted', 1]], drain: 10 },
     Fire: { name: 'Eruption', ground: ['fire', 2], spread: true },
-    Earth: { name: 'Earthquake', mult: 1.15, brk: 1 },
+    Earth: { name: 'Earthquake', mult: 1.15, brk: 1, quake: true },
     Sky: { name: 'Sandstorm', strip: true, inflict: [['blind', 1]] },
     Light: { name: 'Crystal Armor', buff: ['guard', 1] },
     Dark: { name: 'Grave', brk: 1, inflict: [['weaken', 1]] },
@@ -103,6 +104,7 @@ export function comboText(x) {
   if (x.pierce) p.push(`ignores ${pct(x.pierce)} of the target's defense`);
   if (x.crit) p.push(`has ${pct(x.crit)} more chance of a critical hit`);
   if (x.brk) p.push(`takes ${x.brk} extra from the break bar on a weak spot`);
+  if (x.quake) p.push('reaches creatures that burrowed underground');
   if (x.strip) p.push('removes helpful effects from the target');
   for (const [k, n] of x.inflict || []) p.push(DO[k](n));
   if (x.drain) p.push(`drains ${x.drain}% special charge from the target`);

@@ -3,8 +3,8 @@
 import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, POOL_SIZE, DIFFICULTY } from './data.js';
 import { comboOf } from './joint.js';
 
-export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam', 'stuck', 'omen', 'venom', 'sleep'];
-const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'twin', 'veil', 'sure', 'drunk', 'sight', 'shape'];
+export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam', 'stuck', 'omen', 'venom', 'sleep', 'bitten', 'starved'];
+const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'twin', 'veil', 'sure', 'drunk', 'sight', 'shape', 'mist', 'kettle', 'regrow'];
 export const FX_TEXT = {
   burn: ['Burn', `${R.burn} damage at the end of its turn`], shock: ['Shock', `${R.shock} damage when it acts`],
   rooted: ['Held', 'Cannot change lanes'], blind: ['Blind', '20% less damage, no critical hits, and cannot find weak spots'],
@@ -19,12 +19,15 @@ export const FX_TEXT = {
   venom: ['Venom', `${R.venom} damage per stack at the end of its turn, up to ${R.venomMax} stacks`], sleep: ['Asleep', 'Cannot act until a hit wakes it'],
   drunk: ['Drunk', 'Does 40% more damage, but each attack has a 25% chance to miss'], sight: ['Clear Sight', 'Its attacks cannot miss'],
   shape: ['Shapeshifted', 'Has the type, attack and defense of the creature it copied'],
+  bitten: ['Bitten', 'Cannot be healed'], starved: ['Starved', 'Gains no special charge'],
+  mist: ['Mist Form', 'Attacks on it have a 50% chance to miss'], kettle: ['Kettle Shell', 'Takes 30% less damage'], regrow: ['Regrowth', 'Heals 8% of its max HP at the end of its turn'],
+  ward: ['Guarded', 'Its guardian takes half the damage attacks do to it'], burrow: ['Underground', 'Nothing can hit it except Earthquake'],
   unseen: ['Rarely Seen', 'Takes half damage'], clay: ['Living Clay', 'Ignores the next harmful effect'],
 };
 export const LANE_TEXT = {
   fire: `Fire: ${R.fire} damage to a creature here at the end of its turn. Fire creatures are immune.`, ice: `Ice: ${R.ice} damage at the end of its turn, and its special charges half as fast.`,
-  puddle: 'Puddle: Water attacks do 25% more damage to a creature here.', light: `Bright light: heals a creature here for ${R.lightHeal} HP at the end of its turn. Light attacks from or into this lane do 25% more damage.`,
-  dark: 'Darkness: attacks made from this lane have a 20% chance to miss, except by Dark creatures. Dark attacks from or into it do 25% more damage.', block: 'Wall: nothing can move in.',
+  puddle: 'Puddle: Water attacks do 25% more damage to a creature here.', light: `Bright light: heals a creature here for ${R.lightHeal} HP at the end of its turn, but burns Vampire for ${R.sunburn}. Light attacks from or into this lane do 25% more damage.`,
+  dark: 'Darkness: attacks made from this lane have a 20% chance to miss, except by Dark creatures and Camazotz. Dark attacks from or into it do 25% more damage.', block: 'Wall: nothing can move in.',
 };
 
 /* ---------- basics ---------- */
@@ -45,6 +48,8 @@ export const inLane = (s, side, lane) => active(s, side).filter(u => lanesOf(u).
 export const leaderOf = (s, u) => (u.lead ? get(s, u.lead) : u);
 export const partners = (s, u) => active(s, u.owner).filter(x => x.lead === u.uid);
 export const has = (u, k) => !!u.fx[k];
+// Only Earthquake reaches a creature that is underground.
+export const under = u => !!u.fx.burrow;
 // A broken creature cannot act, but it can still walk to another lane.
 export const canMove = u => !u.ko && u.lane != null && !has(u, 'stone');
 export const canAct = u => !u.ko && u.lane != null && !u.broken && !has(u, 'stone') && !has(u, 'sleep');
@@ -89,7 +94,7 @@ const noteFx = (u, k) => note(u, FX_TEXT[k][0] + (u.fx[k]?.n > 1 ? ` x${u.fx[k].
 function shed(u, k) { if (!u.fx[k]) return; delete u.fx[k]; note(u, `${FX_TEXT[k][0]} removed`, HARMFUL.includes(k) ? 'good' : 'bad', k); }
 const GROUND_NAME = { fire: 'Fire', ice: 'Ice', puddle: 'Puddle', light: 'Bright light', dark: 'Darkness', block: 'Walled off' };
 function enter(u) {
-  u.lastLane = u.lane; u.hoard = 0; u.atkLane = null;
+  u.lastLane = u.lane; u.hoard = 0; u.fed = 0; u.moved = false; u.atkLane = null;
   if (u.id === 'yeti') { u.fx.unseen = { left: 1, foe: true }; noteFx(u, 'unseen'); }
   if (u.id === 'golem') { u.fx.clay = { left: 99 }; noteFx(u, 'clay'); }
 }
@@ -129,6 +134,7 @@ export const statOf = u => dataOf(u).stat;
 export const sideOfHit = (from, to) => (from < to ? 'left' : from > to ? 'right' : 'center');
 const tile = (s, u) => s.tiles[u.owner][u.lane];
 const grounded = u => !has(u, 'aloft') && !dataOf(u).boss && u.id !== 'pegasus';
+const fury = u => 1 + Math.min(R.feastMax, u.fed || 0) * R.feast;
 // Damage without luck, so the screen can show it before you commit.
 export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = statOf(a), mult = 1, pierce = 0 } = {}) {
   const A = dataOf(a), D = dataOf(d);
@@ -148,6 +154,9 @@ export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = stat
   if (has(d, 'aloft')) m *= R.aloft;
   if (has(d, 'snow')) m *= R.snow;
   if (has(d, 'twin')) m *= 0.7;
+  if (has(d, 'kettle')) m *= R.kettle;
+  if (a.id === 'wendigo') m *= fury(a);
+  if (a.id === 'cusith' && a.moved) m *= R.hunter;
   if (has(d, 'unseen')) m *= R.unseen;
   if (has(d, 'omen')) m *= R.omen;
   if (a.id === 'ifrit' && (has(d, 'burn') || (!D.boss && tile(s, d).fire && grounded(d)))) m *= R.smokeless;
@@ -171,14 +180,18 @@ export function liveStats(u) {
   if (has(u, 'blind')) a *= R.blind;
   if (u.id === 'dragon') a *= 1 + u.hoard * R.hoardStep;
   if (u.id === 'hydra') a *= 1 + Math.min(3, Math.floor((1 - u.hp / u.max) * 4)) * R.hydraStep;
+  if (u.id === 'wendigo') a *= fury(u);
+  if (u.id === 'cusith' && u.moved) a *= R.hunter;
   if (has(u, 'guard')) g *= R.guard;
   if (has(u, 'defDown')) g *= R.defDown;
   return { pa: Math.round(d.pa * a), sa: Math.round(d.sa * a), pd: Math.round(d.pd * g), sd: Math.round(d.sd * g) };
 }
+// Three Barks is a different move each time.
+const stage = (u, mv) => (mv.barks ? { ...mv, ...mv.barks[(u.bark || 0) % 3] } : mv);
 // Muninn's Memory becomes whatever skill the ravens last saw an enemy use. src says whose it is.
 export function moveOf(u, kind) {
-  const mv = dataOf(u)[kind]; if (!mv.memory || !u.memo) return mv;
-  const from = CREATURES[u.memo], got = from.skill;
+  const mv = stage(u, dataOf(u)[kind]); if (!mv.memory || !u.memo) return mv;
+  const from = CREATURES[u.memo], got = stage(u, from.skill);
   return { ...got, name: mv.name, kind, cd: mv.cd, src: u.memo, text: `Remembers ${got.name} from ${from.name}. ${got.text}`.trim() };
 }
 // Enemy lanes a move covers when used from a lane. Null means the player has to choose, or chance does.
@@ -220,6 +233,7 @@ export function readyError(s, u, kind) {
   if (u.lead || partners(s, u).length) return 'Only basic attacks while joined';
   if (has(u, 'curse')) return 'Locked by Curse';
   if (u.cd[kind]) return `Ready in ${u.cd[kind]} turn${u.cd[kind] > 1 ? 's' : ''}`;
+  if (kind === 'skill' && moveOf(u, kind).ward && active(s, u.owner).length < 2) return 'No ally to guard';
   if (kind === 'special' && u.charge < R.full) return `${Math.round(u.charge)}% charged`;
   return null;
 }
@@ -260,6 +274,7 @@ export const canSwap = (s, u) => !s.swapCd[u.owner] && canAct(u) && !has(u, 'stu
 function doMoves(s, side, orders, ev) {
   const us = active(s, side), place = orders.place || {}, left = [];
   let moved = false;
+  for (const u of us) u.moved = !!place[u.uid] && place[u.uid].lane !== u.lane;
   for (const u of us) {
     const p = place[u.uid]; if (!p) continue;
     if (p.lane !== u.lane) { left.push([u, u.lane]); moved = true; }
@@ -300,7 +315,7 @@ export function afterMoves(s0, side, orders) { const s = clone(s0); doMoves(s, s
 function pull(s, u, toward, steps) {
   if (dataOf(u).boss) return false;
   const lead = leaderOf(s, u), group = [lead, ...partners(s, lead)];
-  if (group.some(x => x.id === 'golem') || lead.lane === toward) return false;
+  if (group.some(x => x.id === 'golem' || (under(x) && x.owner !== s.active)) || lead.lane === toward) return false;
   const to = steps === 1 ? lead.lane + Math.sign(toward - lead.lane) : toward;
   if (inLane(s, u.owner, to).length || s.tiles[u.owner][to].block) return false;
   for (const x of group) x.lane = to;
@@ -323,7 +338,7 @@ const openLane = (s, side, near) => [0, 1, 2, 3, 4].filter(l => !inLane(s, side,
 /* ---------- checking orders ---------- */
 export function targetError(s, u, mv, t) {
   if (mv.aim === 'pick') return Number.isInteger(t) && inField(t) ? null : `Choose a lane for ${mv.name}.`;
-  if (mv.aim === 'ally') return active(s, u.owner).some(x => x.uid === t) ? null : `Choose an ally for ${mv.name}.`;
+  if (mv.aim === 'ally') return active(s, u.owner).some(x => x.uid === t && !(mv.ward && x === u)) ? null : `Choose an ally for ${mv.name}.`;
   if (mv.aim === 'maze') return Array.isArray(t) && t.length >= 1 && t.length <= 2 && new Set(t).size === t.length && t.every(l => Number.isInteger(l) && inField(l) && !inLane(s, 1 - u.owner, l).length) ? null : `Choose open enemy lanes for ${mv.name}.`;
   return null;
 }
@@ -372,7 +387,7 @@ export function resolveTurn(s0, orders = {}) {
   return { state: s, events };
 }
 
-function gain(s, u, n) { if (dataOf(u).boss || u.ko) return; u.charge = Math.min(R.full, u.charge + n * (u.lane != null && tile(s, u).ice && grounded(u) && u.id !== 'yeti' ? R.iceGain : 1)); }
+function gain(s, u, n) { if (dataOf(u).boss || u.ko || has(u, 'starved')) return; u.charge = Math.min(R.full, u.charge + n * (u.lane != null && tile(s, u).ice && grounded(u) && u.id !== 'yeti' ? R.iceGain : 1)); }
 // A gain worth announcing. The charge every attack gives is not.
 function boost(s, u, n) { const was = Math.round(u.charge); gain(s, u, n); const d = Math.round(u.charge) - was; if (d) note(u, `+${d}% charge`, 'good'); }
 // Effects Caladrius took for someone else, waiting to be shown after the event that caused them.
@@ -380,11 +395,13 @@ let taken = [];
 const stack = (u, name) => (name === 'venom' ? { n: Math.min(R.venomMax, (u.fx.venom?.n || 0) + 1) } : {});
 function addFx(s, u, name, turns, extra = {}) {
   if (HARMFUL.includes(name)) {
-    if ((dataOf(u).boss && ['rooted', 'stone', 'charm', 'curse', 'stuck', 'sleep'].includes(name)) || (u.id === 'bakeneko' && name === 'burn')) { note(u, 'Immune', 'good'); return false; }
+    if ((dataOf(u).boss && ['rooted', 'stone', 'charm', 'curse', 'stuck', 'sleep', 'bitten', 'starved'].includes(name)) || (u.id === 'bakeneko' && name === 'burn')) { note(u, 'Immune', 'good'); return false; }
     const bird = u.id !== 'caladrius' && !dataOf(u).boss && u.lane != null && active(s, u.owner).find(b => b.id === 'caladrius' && canAct(b) && Math.abs(b.lane - u.lane) <= 1);
     if (bird) { bird.fx[name] = { left: Math.max(turns, bird.fx[name]?.left || 0), ...stack(bird, name) }; taken.push([bird, u, name, heal(bird, bird.max * R.sickness, bird, true)]); return false; }
     if (u.fx.clay) { delete u.fx.clay; note(u, 'Living Clay blocks it', 'good'); return false; }
   }
+  // A weaker boost never replaces a stronger one.
+  if (extra.val) extra = { ...extra, val: Math.max(extra.val, u.fx[name]?.val || 0) };
   u.fx[name] = { left: Math.max(turns, u.fx[name]?.left || 0), ...stack(u, name), ...extra };
   noteFx(u, name); return true;
 }
@@ -392,13 +409,15 @@ function showTaken(T) {
   for (const [bird, u, name, n] of taken) if (!bird.ko) { noteFx(bird, name); if (n) note(bird, `+${n} HP`, 'good'); T.ev({ kind: 'debuff', side: bird.owner, text: `Take the Sickness: @${bird.uid} takes ${FX_TEXT[name][0].toLowerCase()} in place of @${u.uid}${n ? ` and heals ${n}` : ''}.`, tiles: [{ side: bird.owner, lane: bird.lane }] }); }
   taken = [];
 }
-function heal(u, n, by, quiet) { const h = Math.min(u.max - u.hp, Math.round(n)); u.hp += h; if (h && !quiet) note(u, `+${h} HP`, 'good'); if (by) by.st.healed += h; return h; }
+function heal(u, n, by, quiet) { if (has(u, 'bitten')) { if (!quiet && u.hp < u.max && !news.some(x => x.uid === u.uid && x.fx === 'bitten')) note(u, 'Cannot be healed', 'bad', 'bitten'); return 0; } const h = Math.min(u.max - u.hp, Math.round(n)); u.hp += h; if (h && !quiet) note(u, `+${h} HP`, 'good'); if (by) by.st.healed += h; return h; }
 // Takes HP off and handles knockouts. Returns HP lost.
 function hurt(T, u, n, by, kos) {
   const lost = Math.min(u.hp, n); u.hp -= lost; u.st.taken += lost; if (by) by.st.dealt += lost;
   if (u.hp <= 0 && !u.ko) { u.ko = true; if (by) by.st.kos++; kos.push(u); }
   return lost;
 }
+// Valkyrie's gift. On the creature's own turn it should not lose a turn of it right away.
+function choose(s, u, fresh = s.active === u.owner) { boost(s, u, R.chosenGain); addFx(s, u, 'might', R.chosenTurns, { val: R.chosen, ...(fresh ? { fresh: true } : {}) }); }
 function settle(T, kos) {
   const { s, ev } = T;
   for (const u of kos) {
@@ -406,6 +425,12 @@ function settle(T, kos) {
     if (u.id === 'phoenix' && !u.reborn) { u.reborn = true; u.ko = false; u.hp = Math.round(u.max * R.rebirth); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; fixStacks(s, u.owner); ev({ kind: 'rebirth', side: u.owner, text: `Rebirth: @${u.uid} rises from its ashes with ${u.hp} HP.`, tiles: where, actor: u.uid }); continue; }
     ev({ kind: 'ko', side: u.owner, text: `@${u.uid} is knocked out.`, tiles: where, uid: u.uid });
     u.lead = null; u.lane = null; u.fx = {}; u.broken = false; fixStacks(s, u.owner);
+    for (const g of [0, 1].flatMap(p => active(s, p))) if (g.id === 'ghoul') { const n = heal(g, g.max * R.grave, g); if (n) ev({ kind: 'heal', side: g.owner, text: `Grave Robber: @${g.uid} heals ${n}.`, tiles: [{ side: g.owner, lane: g.lane }] }); }
+    for (const v of active(s, u.owner)) if (v.id === 'valkyrie') {
+      const next = reserve(s, u.owner).find(r => !r.chosen);
+      if (next) { next.chosen = true; ev({ kind: 'heal', side: v.owner, text: `Chooser of the Slain: @${v.uid} readies @${next.uid} to take the place of the fallen.`, tiles: [{ side: v.owner, lane: v.lane }] }); }
+      else { choose(s, v); ev({ kind: 'heal', side: v.owner, text: `Chooser of the Slain: @${v.uid} fights on for the fallen.`, tiles: [{ side: v.owner, lane: v.lane }] }); }
+    }
     for (const b of [0, 1].flatMap(p => active(s, p))) if (b.id === 'banshee' && b.charge < R.full) { boost(s, b, R.wail); ev({ kind: 'heal', side: b.owner, text: `Death Wail charges @${b.uid}'s special to ${Math.round(b.charge)}%.`, tiles: [{ side: b.owner, lane: b.lane }] }); }
   }
 }
@@ -419,26 +444,32 @@ function setGround(s, side, lane, kind, turns, { hell = false, own = false, quie
 }
 
 // hits: [{ by, power, opt, v: { u, dir } }]. One event, whatever the number of attackers.
-function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, attackers = [lead], drain = 0, leech = 0, passed = [], dream = false, reap = 0 } = {}) {
-  const { s, ev } = T, kos = [], by = new Map(), foe = 1 - lead.owner, many = new Set(hits.map(h => h.v.u)).size > 1;
+function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, attackers = [lead], drain = 0, leech = 0, passed = [], dream = false, reap = 0, feast = 1, behead = 0, quake = false } = {}) {
+  const { s, ev } = T, kos = [], by = new Map(), did = new Map(), shield = new Map(), foe = 1 - lead.owner, many = new Set(hits.map(h => h.v.u)).size > 1;
   for (const h of hits) {
     const { u } = h.v; if (u.ko) continue;
     let n = damageOf(s, h.by, u, h.power, h.by.id === 'orochi' && many ? { ...h.opt, mult: (h.opt?.mult || 1) * R.heads } : h.opt);
     const mult = typeMult(h.opt?.types || [dataOf(h.by).type], dataOf(u).type);
     const row = by.get(u) || { uid: u.uid, amount: 0, mult, crit: false, spot: false, broke: false, missed: 0, dir: h.v.dir };
     by.set(u, row);
-    const sure = has(h.by, 'sure'), clear = sure || has(h.by, 'sight'), gloom = !dataOf(h.by).boss && tile(s, h.by).dark && grounded(h.by) && dataOf(h.by).type !== 'Dark';
-    const slip = clear ? 0 : 1 - (has(h.by, 'steam') ? 1 - R.steam : 1) * (has(h.by, 'drunk') ? 1 - R.drunkMiss : 1) * (has(u, 'veil') ? 1 - R.veil : 1) * (gloom ? 1 - R.darkMiss : 1);
+    if (under(u) && !quake) { row.missed++; continue; }
+    const sure = has(h.by, 'sure'), clear = sure || has(h.by, 'sight'), gloom = !dataOf(h.by).boss && tile(s, h.by).dark && grounded(h.by) && dataOf(h.by).type !== 'Dark' && h.by.id !== 'camazotz';
+    const slip = clear ? 0 : 1 - (has(h.by, 'steam') ? 1 - R.steam : 1) * (has(h.by, 'drunk') ? 1 - R.drunkMiss : 1) * (has(u, 'veil') ? 1 - R.veil : 1) * (has(u, 'mist') ? 1 - R.mist : 1) * (gloom ? 1 - R.darkMiss : 1);
     if (slip && !s.dry && rnd(s) < slip) { row.missed++; continue; }
-    const aim = h.by.id === 'centaur' && h.v.dir === dataOf(u).weak ? R.marksman : 0;
+    const aim = (h.by.id === 'centaur' && h.v.dir === dataOf(u).weak ? R.marksman : 0) + (active(s, h.by.owner).some(x => x.id === 'tanuki' && !x.broken) ? R.fortune : 0);
     const crit = n > 0 && (sure || (!has(h.by, 'blind') && !s.dry && rnd(s) < R.crit + (combo?.crit || 0) + aim)); if (crit) n = Math.round(n * R.critMult);
     if (n > 0 && h.v.dir === dataOf(u).weak && !has(h.by, 'blind') && !u.broken && !has(u, 'steady') && !(row.spot && !dataOf(u).boss)) {
       // One attack takes one stud from a creature, however many strike together. Every member counts against a boss.
       u.brk = Math.max(0, u.brk - 1 - (row.spot ? 0 : brk + (combo?.brk || 0))); row.spot = true;
       if (!u.brk) { u.broken = true; row.broke = true; h.by.st.broke++; if (dataOf(u).boss && s.intent?.charge) { row.cancel = !!s.intent.wound; s.intent = null; u.winding = false; } }
     }
-    row.amount += hurt(T, u, n, h.by, kos); row.crit ||= crit; row.mult = Math.max(row.mult, mult);
+    // Shield Maiden takes half of it.
+    const maid = has(u, 'ward') && n > 1 && active(s, u.owner).find(x => x.uid === u.fx.ward.by && x !== u);
+    if (maid) { const half = Math.floor(n * R.ward), lost = hurt(T, maid, half, h.by, kos); n -= half; shield.set(maid, (shield.get(maid) || 0) + lost); did.set(h.by, (did.get(h.by) || 0) + lost); }
+    const cut = hurt(T, u, n, h.by, kos); did.set(h.by, (did.get(h.by) || 0) + cut);
+    row.amount += cut; row.crit ||= crit; row.mult = Math.max(row.mult, mult);
   }
+  if (behead) for (const [u, r] of by) if (r.amount && !u.ko && !dataOf(u).boss && u.hp < u.max * behead) { r.amount += hurt(T, u, u.hp, lead, kos); r.behead = true; }
   const rows = [...by.values()].filter(r => r.amount || r.spot), notes = [];
   if (combo && rows.length) jointEffects(T, lead, combo, by, rows, attackers, kos);
   for (const [u, r] of by) {
@@ -449,23 +480,27 @@ function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, atta
     if (has(u, 'sleep')) { delete u.fx.sleep; note(u, 'Wakes up', 'good', 'sleep'); }
     if (attackers.some(a => a.id === 'kelpie')) addFx(s, u, 'stuck', 1);
     if (attackers.some(a => a.id === 'wyvern')) addFx(s, u, 'venom', R.venomTurns);
-    for (const a of attackers) if (a.id === 'kumiho' && !dataOf(u).boss) { const n = Math.min(R.bead, u.charge); u.charge -= n; a.charge = Math.min(R.full, a.charge + n); if (n >= 1) { note(u, `-${Math.round(n)}% charge`, 'bad'); note(a, `+${Math.round(n)}% charge`, 'good'); } }
+    for (const a of attackers) if (a.id === 'kumiho' && !dataOf(u).boss) { const n = Math.min(R.bead, u.charge), full = has(a, 'starved'); u.charge -= n; if (!full) a.charge = Math.min(R.full, a.charge + n); if (n >= 1) { note(u, `-${Math.round(n)}% charge`, 'bad'); if (!full) note(a, `+${Math.round(n)}% charge`, 'good'); } }
     if (dream && r.dir === 'center' && !u.lead) addFx(s, u, 'sleep', 1);
     for (const [name, turns] of [...inflict, ...(combo?.inflict || [])]) addFx(s, u, name, turns);
   }
   if (rows.length) for (const k of passed) shed(lead, k);
   if (rows.filter(r => !r.splash).length > 1) for (const a of attackers) if (a.id === 'ravens') boost(s, a, R.thought);
+  for (const a of attackers) if (a.id === 'wendigo') { const n = rows.filter(r => !r.splash && r.amount).length * feast, was = Math.min(R.feastMax, a.fed); a.fed += n; if (Math.min(R.feastMax, a.fed) > was) note(a, `Insatiable +${Math.round(Math.min(R.feastMax, a.fed) * R.feast * 100)}%`, 'good'); }
+  for (const a of attackers) if (a.id === 'vampire' && did.get(a) && !a.ko) { const h = heal(a, did.get(a) * R.blood, a); if (h) notes.push(`@${a.uid} drinks ${h} HP.`); }
+  for (const [m, n] of shield) if (n) { rows.push({ uid: m.uid, amount: n, mult: 1, splash: true }); notes.push(`@${m.uid} shields its ally.`); }
   for (const a of attackers) delete a.fx.sure;
   if (leech && rows.length) { const h = heal(lead, rows.reduce((n, r) => n + r.amount, 0) * leech, lead); if (h) notes.push(`@${lead.uid} heals ${h}.`); }
   if (rows.length) for (const a of attackers) gain(s, a, R.hitGain + Math.min(2, rows.length - 1) * R.extraGain);
   const list = rows.map(r => `@${r.uid} takes ${r.amount}${r.crit ? ', a critical hit' : ''}`), missed = [...by.values()].filter(r => !r.amount && r.missed);
   if (missed.length) list.push(...missed.map(r => `It misses @${r.uid}`));
+  for (const r of rows) if (r.behead) notes.unshift(`@${r.uid} is beheaded.`);
   for (const r of rows) if (r.broke) notes.push(`@${r.uid} is broken${r.cancel ? ' and its attack is cancelled' : ''}.`);
   ev({ ...base, kind: 'hit', text: `${base.text} ${list.length ? list.join('. ') + '.' : 'It hits nobody.'}${notes.length ? ' ' + notes.join(' ') : ''}`, dmg: [...rows, ...missed] });
   showTaken(T);
   for (const a of attackers) if (a.id === 'harpy' && !a.ko) snatch(T, a, rows);
   settle(T, kos);
-  if (reap && !lead.ko && lead.lane != null && kos.some(u => u.ko)) { const n = heal(lead, lead.max * reap, lead); lead.charge = R.full; note(lead, 'Special charged', 'good'); ev({ kind: 'heal', text: `@${lead.uid} takes the heart${n ? `, heals ${n}` : ''} and its special is fully charged again.`, tiles: [{ side: lead.owner, lane: lead.lane }] }); }
+  if (reap && !lead.ko && lead.lane != null && kos.some(u => u.ko)) { const n = heal(lead, lead.max * reap, lead); if (!has(lead, 'starved')) { lead.charge = R.full; note(lead, 'Special charged', 'good'); } ev({ kind: 'heal', text: `@${lead.uid} takes the heart${n ? `, heals ${n}` : ''} and its special is fully charged again.`, tiles: [{ side: lead.owner, lane: lead.lane }] }); }
   return rows;
 }
 function snatch(T, a, rows) {
@@ -479,8 +514,8 @@ function snatch(T, a, rows) {
 function jointEffects(T, lead, combo, by, rows, attackers, kos) {
   const { s } = T, foe = 1 - lead.owner, hit = new Set(by.keys()), main = Math.max(...rows.map(r => r.amount)), total = rows.reduce((n, r) => n + r.amount, 0);
   const extra = (u, share) => { hit.add(u); rows.push({ uid: u.uid, amount: hurt(T, u, Math.round(main * share), lead, kos), mult: 1, splash: true }); };
-  if (combo.splash) for (const v of [...by.keys()]) if (!dataOf(v).boss) for (const l of [v.lane - 1, v.lane + 1]) for (const n of inLane(s, foe, l)) if (!hit.has(n) && !n.ko) extra(n, combo.splash);
-  if (combo.bounce) { const left = active(s, foe).filter(u => !hit.has(u)); if (left.length) extra(left.sort((a, b) => a.hp - b.hp)[0], combo.bounce); }
+  if (combo.splash) for (const v of [...by.keys()]) if (!dataOf(v).boss) for (const l of [v.lane - 1, v.lane + 1]) for (const n of inLane(s, foe, l)) if (!hit.has(n) && !n.ko && (!under(n) || combo.quake)) extra(n, combo.splash);
+  if (combo.bounce) { const left = active(s, foe).filter(u => !hit.has(u) && !under(u)); if (left.length) extra(left.sort((a, b) => a.hp - b.hp)[0], combo.bounce); }
   for (const a of attackers) {
     if (combo.heal) heal(a, total * combo.heal / attackers.length, a);
     if (combo.cleanse) for (const k of HARMFUL) shed(a, k);
@@ -518,7 +553,7 @@ function jointAttack(T, lead) {
   const vs = victims(s, foe, lead.lane, lanes), names = members.map(u => `@${u.uid}`);
   const text = `${names.slice(0, -1).join(', ')} and ${names.at(-1)} use ${combo.name}${wait ? ', with its effect still recharging' : ''}.`;
   const used = jointType(combo, vs[0] && dataOf(vs[0].u).type);
-  const rows = strike(T, lead, vs.flatMap(v => jointHits(s, lead, v.u).map(h => ({ by: h.u, power: h.power, opt: h.opt, v }))), { text, actor: lead.uid, joint: members.map(u => u.uid), combo: combo.name, type: used, types: [used, ...combo.types.filter(t => t !== used)], tiles: lanes.map(l => ({ side: foe, lane: l })), from: lead.lane }, { combo: fx, attackers: members });
+  const rows = strike(T, lead, vs.flatMap(v => jointHits(s, lead, v.u).map(h => ({ by: h.u, power: h.power, opt: h.opt, v }))), { text, actor: lead.uid, joint: members.map(u => u.uid), combo: combo.name, type: used, types: [used, ...combo.types.filter(t => t !== used)], tiles: lanes.map(l => ({ side: foe, lane: l })), from: lead.lane }, { combo: fx, attackers: members, quake: !!combo.quake });
   if (fx?.own) { setGround(s, side, lead.lane ?? base0, fx.own[0], fx.own[1], { own: true }); ev({ kind: 'ground', text: groundText(fx.own[0], fx).replace('lanes', 'lane'), tiles: [{ side, lane: lead.lane ?? base0 }], type: fx.own[0] === 'light' ? 'Light' : 'Dark' }); }
   if (fx && (rows.length || fx.ground || fx.own)) for (const u of members) u.cd.joint = jointWait(members, combo) + 1;
   if (fx?.ground) {
@@ -532,7 +567,7 @@ function jointAttack(T, lead) {
 
 // Bonuses that depend on the user's own state, and on how hurt the target is. The CPU reads these too.
 export const powerOf = (s, u, mv, lane = u.lane) => mv.power * (mv.aloftMult && has(u, 'aloft') ? mv.aloftMult : 1) * (mv.litMult && s.tiles[u.owner][lane].light ? mv.litMult : 1) * (mv.dead ? 1 + R.dead * s.units.filter(x => x.ko).length : 1);
-export const finisher = (mv, v, from) => (mv.finish && v.hp < v.max / 3 ? mv.finish : 1) * (mv.venomMult ? 1 + mv.venomMult * (v.fx.venom?.n || 0) : 1) * (mv.sides && !lanesOf(v).includes(from) ? mv.sides : 1);
+export const finisher = (mv, v, from, s) => (mv.prey && HARMFUL.some(k => has(v, k)) ? mv.prey : 1) * (mv.gloomMult && s && !dataOf(v).boss && s.tiles[v.owner][v.lane].dark ? mv.gloomMult : 1) * (mv.finish && v.hp < v.max / 3 ? mv.finish : 1) * (mv.venomMult ? 1 + mv.venomMult * (v.fx.venom?.n || 0) : 1) * (mv.sides && !lanesOf(v).includes(from) ? mv.sides : 1);
 // Moves made of many small bites: who each one lands on. scatter picks at random, otherwise they are shared out, starting straight ahead.
 function bitten(s, mv, vs, from) {
   if (!vs.length) return [];
@@ -563,16 +598,20 @@ function useMove(T, u, a) {
   if (a.kind === 'skill') for (const x of s.units) if (x.owner === foe && x.id === 'ravens' && (mv.src || !mv.memory)) x.memo = mv.src || u.id;
   if (a.kind !== 'basic') u.cd[a.kind] = (a.kind === 'special' ? Math.max(mv.cd, R.specialCd) : mv.cd) + 1;
   if (a.kind === 'special') u.charge = 0;
+  if (mv.barks) u.bark = ((u.bark || 0) + 1) % 3;
   const base = { actor: u.uid, move: `${mv.src || u.id}.${a.kind}`, type: d.type, from: u.lane, text: `@${u.uid} uses ${mv.name}.` };
   if (mv.gain) boost(s, u, mv.gain);
   if (!mv.power) { support(T, u, mv, a.target, base); return acted(T, u, false); }
   const lanes = mv.aim === 'random3' ? pickN(s, [0, 1, 2, 3, 4], 3).sort() : aimLanes(u, mv, a.target), from = u.lane;
   const vs = victims(s, foe, u.lane, lanes), pow = powerOf(s, u, mv);
-  const hits = (mv.bites ? bitten(s, mv, vs, u.lane) : vs).map(v => ({ by: u, power: pow * finisher(mv, v.u, from), opt: {}, v })), sick = mv.passOn ? HARMFUL.filter(k => has(u, k)).map(k => [k, u.fx[k].left]) : [];
-  if (has(u, 'twin')) hits.push(...vs.map(v => ({ by: u, power: pow * finisher(mv, v.u, from) / 2, opt: {}, v })));
-  const rows = strike(T, u, hits, { ...base, tiles: lanes.map(l => ({ side: foe, lane: l })) }, { brk: mv.brk || 0, inflict: mv.carry ? [] : [...(mv.inflict || []), ...sick], drain: mv.drain || 0, leech: mv.leech || 0, passed: sick.map(([k]) => k), dream: !!mv.dream, reap: mv.reap || 0 });
+  const hits = (mv.bites ? bitten(s, mv, vs, u.lane) : vs).map(v => ({ by: u, power: pow * finisher(mv, v.u, from, s), opt: {}, v })), sick = mv.passOn ? HARMFUL.filter(k => has(u, k)).map(k => [k, u.fx[k].left]) : [];
+  if (has(u, 'twin')) hits.push(...vs.map(v => ({ by: u, power: pow * finisher(mv, v.u, from, s) / 2, opt: {}, v })));
+  const rows = strike(T, u, hits, { ...base, tiles: lanes.map(l => ({ side: foe, lane: l })) }, { brk: mv.brk || 0, inflict: mv.carry ? [] : [...(mv.inflict || []), ...sick], drain: mv.drain || 0, leech: mv.leech || 0, passed: sick.map(([k]) => k), dream: !!mv.dream, reap: mv.reap || 0, feast: mv.feast || 1, behead: mv.behead || 0 });
   if (mv.push || mv.pullIn) shove(T, u, rows, from, !!mv.push);
-  if (mv.team) { for (const x of active(s, side)) addFx(s, x, mv.team[0], mv.team[1], { fresh: true }); ev({ kind: 'heal', text: `Every ally sees clearly. Their attacks cannot miss next turn.`, tiles: active(s, side).map(x => ({ side, lane: x.lane })) }); }
+  if (mv.team) { for (const x of active(s, side)) addFx(s, x, mv.team[0], mv.team[1], { fresh: true, ...(mv.team[2] ? { val: mv.team[2] } : {}) }); ev({ kind: 'heal', text: mv.cheer || 'Every ally sees clearly. Their attacks cannot miss next turn.', tiles: active(s, side).map(x => ({ side, lane: x.lane })) }); }
+  if (mv.after && !u.ko) { addFx(s, u, mv.after[0], mv.after[1], { fresh: true }); ev({ kind: 'heal', text: `@${u.uid} pulls into its kettle.`, tiles: [{ side, lane: u.lane }] }); }
+  if (mv.healAll) { const all = active(s, side), n = all.reduce((t, x) => t + heal(x, x.max * mv.healAll, u), 0); if (n || news.length) ev({ kind: 'heal', text: n ? `The forest heals every ally, ${n} HP in all.` : 'Nobody can be healed.', tiles: all.map(x => ({ side, lane: x.lane })) }); }
+  if (mv.chase && !u.ko && u.lane !== a.target && !has(u, 'rooted') && pull(s, u, a.target, 9)) ev({ kind: 'step', text: `@${u.uid} runs to lane ${a.target + 1} to face its prey.`, tiles: [{ side, lane: u.lane }] });
   if (mv.carry) for (const r of rows) carryOff(T, u, get(s, r.uid), mv);
   // Ground effects land after the damage.
   const burn = mv.frontGround ? [[from, ...mv.frontGround]] : mv.igniteRandom ? pickN(s, [0, 1, 2, 3, 4], mv.igniteRandom).map(l => [l, 'fire', 2]) : mv.ground ? lanes.map(l => [l, ...mv.ground]) : [];
@@ -587,9 +626,22 @@ const groundText = (k, mv) => ({ fire: mv.hell ? 'The lanes burn with hell fire.
 
 function support(T, u, mv, target, base) {
   const { s, side, foe, ev } = T;
+  if (mv.howl) {
+    const foes = active(s, foe).filter(v => !under(v)); let n = 0;
+    for (const v of foes) {
+      if (mv.drain && !dataOf(v).boss) { const d = Math.round(Math.min(mv.drain, v.charge)); v.charge = Math.max(0, v.charge - mv.drain); if (d) { note(v, `-${d}% charge`, 'bad'); n++; } }
+      for (const [k, t] of mv.inflict || []) if (addFx(s, v, k, t)) n++;
+    }
+    ev({ ...base, kind: 'support', text: `${base.text} ${mv.drain ? (n ? 'The first bark drains their charge.' : 'The first bark finds no charge to drain.') : 'At the second bark, they freeze in their lanes.'}`, tiles: foes.map(v => ({ side: foe, lane: v.lane })) });
+    return showTaken(T);
+  }
+  if (mv.ward) {
+    const v = active(s, side).find(x => x.uid === target && x !== u); if (v) addFx(s, v, 'ward', 1, { fresh: true, by: u.uid });
+    return ev({ ...base, kind: 'support', text: `${base.text} ${v ? `@${u.uid} guards @${v.uid}.` : 'There is nobody left to guard.'}`, tiles: [{ side, lane: (v || u).lane }] });
+  }
   // An ally who fell before the help arrived cannot be helped, so it goes to the user instead.
   if (mv.aim === 'ally' && !active(s, side).some(x => x.uid === target)) target = u.uid;
-  const who = mv.aim === 'near' ? active(s, side).filter(x => Math.abs(x.lane - u.lane) <= 1) : mv.aim === 'ally' ? [get(s, target)] : [u];
+  const who = mv.aim === 'near' ? active(s, side).filter(x => Math.abs(x.lane - u.lane) <= 1) : mv.aim === 'allies' ? active(s, side) : mv.aim === 'ally' ? [get(s, target)] : [u];
   const bits = [];
   if (mv.aim === 'maze') {
     const open = target.filter(l => !inLane(s, foe, l).length);
@@ -597,10 +649,10 @@ function support(T, u, mv, target, base) {
     return ev({ ...base, kind: 'support', text: `${base.text} Walls rise in ${open.length} enemy lane${open.length === 1 ? '' : 's'}.`, tiles: open.map(l => ({ side: foe, lane: l })) });
   }
   if (mv.trade || mv.copy) {
-    const v = inLane(s, foe, target)[0], at = [{ side: foe, lane: target }]; let how = 'There is nobody there.';
+    const v = inLane(s, foe, target).filter(x => !under(x))[0], at = [{ side: foe, lane: target }]; let how = 'There is nobody there.';
     if (v && mv.copy) { const as = v.fx.shape?.id || v.id; addFx(s, u, 'shape', mv.copy, { fresh: true, id: as }); how = `It takes the shape of @${v.uid} and becomes ${dataOf(u).type}.`; at.unshift({ side, lane: u.lane }); }
     if (v && mv.trade) {
-      const groups = active(s, foe).filter(x => !x.lead && !dataOf(x).boss), w = groups.filter(x => x !== v).sort((x, y) => Math.abs(x.lane - v.lane) - Math.abs(y.lane - v.lane) || x.lane - y.lane)[0], all = w ? [v, ...partners(s, v), w, ...partners(s, w)] : [];
+      const groups = active(s, foe).filter(x => !x.lead && !dataOf(x).boss && !under(x)), w = groups.filter(x => x !== v).sort((x, y) => Math.abs(x.lane - v.lane) - Math.abs(y.lane - v.lane) || x.lane - y.lane)[0], all = w ? [v, ...partners(s, v), w, ...partners(s, w)] : [];
       if (dataOf(v).boss || !w) how = `@${v.uid} has nobody to trade with.`;
       else if (all.some(x => x.id === 'golem')) how = `Golem will not budge.`;
       else { const a = v.lane, b = w.lane; for (const x of [v, ...partners(s, v)]) x.moveTo = b; for (const x of [w, ...partners(s, w)]) x.moveTo = a; for (const x of all) { x.lane = x.moveTo; delete x.moveTo; } how = `@${v.uid} and @${w.uid} trade lanes.`; at.push({ side: foe, lane: b }); }
@@ -608,18 +660,18 @@ function support(T, u, mv, target, base) {
     return ev({ ...base, kind: 'support', text: `${base.text} ${how}`, tiles: at.filter((x, i) => mv.copy ? i === 0 || x.side === foe : true).reverse() });
   }
   if (mv.mark) {
-    const v = inLane(s, foe, target)[0], n = v && addFx(s, v, mv.mark[0], mv.mark[1]);
+    const v = inLane(s, foe, target).filter(x => !under(x))[0], n = v && addFx(s, v, mv.mark[0], mv.mark[1]);
     ev({ ...base, kind: 'support', text: `${base.text} ${n ? `@${v.uid} is marked.` : v ? `@${v.uid} is not marked.` : 'There is nobody there to mark.'}`, tiles: [{ side: foe, lane: target }] });
     return showTaken(T);
   }
   for (const x of who) {
     if (mv.cleanse) for (const k of HARMFUL) shed(x, k);
     if (mv.heal) { const n = heal(x, x.max * mv.heal, u); bits.push(`@${x.uid} heals ${n}`); }
-    if (mv.buff) { addFx(s, x, mv.buff[0], mv.buff[1], { fresh: true, val: mv.buff[2] }); }
+    if (mv.buff) { addFx(s, x, mv.buff[0], mv.buff[1], mv.buff[0] === 'regrow' ? {} : { fresh: true, val: mv.buff[2] }); }
     if (mv.allyGain) boost(s, x, mv.allyGain);
   }
-  for (const [k, n] of mv.self || []) addFx(s, u, k, n, { fresh: true });
-  if (!bits.length && mv.aim !== 'self') bits.push(`${who.map(x => `@${x.uid}`).join(', ')} ${who.length > 1 ? 'are' : 'is'} strengthened`.replace('strengthened', { snow: 'shielded', veil: 'veiled' }[mv.buff[0]] || 'strengthened'));
+  for (const [k, n] of mv.self || []) addFx(s, u, k, n, k === 'burrow' ? { foe: true } : { fresh: true });
+  if (!bits.length && mv.aim !== 'self') bits.push(`${who.map(x => `@${x.uid}`).join(', ')} ${who.length > 1 ? 'are' : 'is'} strengthened`.replace('strengthened', { snow: 'shielded', veil: 'veiled', regrow: 'filled with new growth', drum: 'fired up' }[mv.buff ? mv.buff[0] : 'drum'] || 'strengthened'));
   ev({ ...base, kind: 'support', text: `${base.text} ${bits.length ? bits.join('. ') + '.' : ''}`.trim(), tiles: who.map(x => ({ side, lane: x.lane })), healed: !!mv.heal });
 }
 
@@ -662,15 +714,19 @@ function endOfTurn(T, wasBroken) {
     if (n) { const kos = [], lost = hurt(T, u, n, null, kos); ev({ kind: 'effect', text: `@${u.uid} takes ${lost} from ${parts.join(' and ')}.`, tiles: [{ side, lane: u.lane }], dmg: [{ uid: u.uid, amount: lost, mult: 1 }], type: { 'the ice': 'Water', 'its venom': 'Dark' }[parts[0]] || 'Fire', venom: has(u, 'venom'), only: parts.length === 1 }); settle(T, kos); }
   }
   for (const u of active(s, side)) {
-    if (dataOf(u).boss || !tile(s, u).light) continue;
+    if (u.ko || u.lane == null || dataOf(u).boss || !tile(s, u).light) continue;
+    if (u.id === 'vampire') { const kos = [], lost = hurt(T, u, R.sunburn, null, kos); ev({ kind: 'effect', text: `Bright light burns @${u.uid} for ${lost}.`, tiles: [{ side, lane: u.lane }], dmg: [{ uid: u.uid, amount: lost, mult: 1 }], type: 'Light' }); settle(T, kos); continue; }
     const n = heal(u, R.lightHeal); if (n) ev({ kind: 'heal', text: `Bright light heals @${u.uid} for ${n}.`, tiles: [{ side, lane: u.lane }] });
   }
+  for (const u of active(s, side)) if (has(u, 'regrow')) { const n = heal(u, u.max * R.regrow, active(s, side).find(x => x.id === 'dryad')); if (n) ev({ kind: 'heal', text: `Regrowth heals @${u.uid} for ${n}.`, tiles: [{ side, lane: u.lane }] }); }
   for (const u of active(s, side)) {
     if (!canAct(u)) continue;
+    if (u.id === 'dryad' && !u.moved) { const x = active(s, side).filter(y => y.hp < y.max && !has(y, 'bitten')).sort((a, b) => (b.max - b.hp) - (a.max - a.hp))[0], n = x && heal(x, x.max * R.roots, u); if (n) ev({ kind: 'heal', text: `Deep Roots: @${u.uid} heals @${x.uid} for ${n}.`.replace(`@${u.uid} heals @${u.uid}`, `@${u.uid} heals itself`), tiles: [{ side, lane: x.lane }] }); }
+    if (u.id === 'camazotz') { const was = s.tiles[foe][u.lane].dark; setGround(s, foe, u.lane, 'dark', Math.max(2, was?.left || 0), { quiet: !!was }); if (!was) ev({ kind: 'ground', side: foe, text: `House of Bats: darkness fills the lane facing @${u.uid}.`, tiles: [{ side: foe, lane: u.lane }], type: 'Dark' }); }
     if (u.id === 'scarab') { const lit = tile(s, u).light; setGround(s, side, u.lane, 'light', Math.max(1, (lit?.left || 0) - 1), { own: true, quiet: !!lit }); if (!lit) ev({ kind: 'ground', text: `Rising Sun: @${u.uid} fills its lane with bright light.`, tiles: [{ side, lane: u.lane }], type: 'Light' }); }
     if (u.id === 'bakeneko' && s.tiles.some(p => p.some(t => t.fire))) { const n = heal(u, u.max * R.lampOil, u); if (n) ev({ kind: 'heal', text: `Lamp Oil: @${u.uid} heals ${n} by the light of the flames.`, tiles: [{ side, lane: u.lane }] }); }
     if (u.id === 'unicorn') for (const x of active(s, side)) { if (x === u || Math.abs(x.lane - u.lane) > 1) continue; const k = HARMFUL.find(f => has(x, f)); if (k) { shed(x, k); ev({ kind: 'heal', text: `Purifying Horn removes ${FX_TEXT[k][0].toLowerCase()} from @${x.uid}.`, tiles: [{ side, lane: x.lane }] }); } }
-    if (u.id === 'thunderbird') { const l = Math.floor(rnd(s) * LANES), kos = [], v = inLane(s, foe, l), rows = v.map(x => ({ uid: x.uid, amount: hurt(T, x, R.storm, u, kos), mult: 1 })); ev({ kind: 'effect', side: foe, text: `Storm Herald: lightning strikes enemy lane ${l + 1}. ${rows.length ? rows.map(r => `@${r.uid} takes ${r.amount}`).join('. ') + '.' : 'It hits nobody.'}`, tiles: [{ side: foe, lane: l }], dmg: rows, type: 'Sky' }); settle(T, kos); }
+    if (u.id === 'thunderbird') { const l = Math.floor(rnd(s) * LANES), kos = [], v = inLane(s, foe, l), rows = v.filter(x => !under(x)).map(x => ({ uid: x.uid, amount: hurt(T, x, R.storm, u, kos), mult: 1 })); ev({ kind: 'effect', side: foe, text: `Storm Herald: lightning strikes enemy lane ${l + 1}. ${rows.length ? rows.map(r => `@${r.uid} takes ${r.amount}`).join('. ') + '.' : 'It hits nobody.'}`, tiles: [{ side: foe, lane: l }], dmg: rows, type: 'Sky' }); settle(T, kos); }
   }
   // Effects on this side count down, then Medusa's gaze lands for the next turn.
   for (const u of active(s, side)) {
@@ -689,7 +745,7 @@ function finish(T) {
   const { s, ev } = T;
   const alive = p => s.units.some(u => u.owner === p && !u.ko);
   if (alive(0) && !alive(1) && s.wave && s.wave < s.waves) {
-    for (const u of s.units) if (u.owner === 0) { if (!u.ko) heal(u, u.max * 0.35, null, true); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; }
+    for (const u of s.units) if (u.owner === 0) { u.fx = {}; if (!u.ko) heal(u, u.max * 0.35, null, true); u.broken = false; u.brk = dataOf(u).brk; }
     fill(T, 0); spawnWave(s);
     s.active = s.first = 0; s.turn++; s.round++;
     ev({ kind: 'wave', side: 1, text: s.order[s.wave - 1] ? `${BOSSES[s.order[s.wave - 1]].name} appears!` : `Wave ${s.wave} of ${s.waves} begins.`, tiles: active(s, 1).map(u => ({ side: 1, lane: u.lane })) });
@@ -708,6 +764,7 @@ function fill(T, p) {
     r.lane = lanes.sort((a, b) => (s.tiles[p][a].fire ? 9 : 0) - (s.tiles[p][b].fire ? 9 : 0) || Math.abs(a - 2) - Math.abs(b - 2) || a - b)[0];
     r.lead = null; enter(r);
     ev({ kind: 'enter', side: p, text: `@${r.uid} comes in from the reserve.`, actor: r.uid, tiles: [{ side: p, lane: r.lane }] });
+    if (r.chosen) { delete r.chosen; choose(s, r, false); ev({ kind: 'heal', side: p, text: `Chooser of the Slain: @${r.uid} arrives strengthened, with ${Math.round(r.charge)}% charge.`, tiles: [{ side: p, lane: r.lane }] }); }
   }
 }
 // What players may see. The random seed stays on the server.

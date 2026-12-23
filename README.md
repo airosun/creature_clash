@@ -36,4 +36,4 @@ CPU battle, waves with a boss, boss rush, online rooms with a 4-letter code (a l
 - `public/js/ui.js`, `anim.js` and `style.css` draw the game.
 - `server.js` serves the files and runs online rooms.
 
-Icons by Lorc, Delapouite and contributors at [game-icons.net](https://game-icons.net), CC BY 3.0. Cerberus, Phoenix and Thunderbird combine several of them. Fonts: Grenze and Atkinson Hyperlegible, SIL Open Font License.
+Icons by Lorc, Delapouite and contributors at [game-icons.net](https://game-icons.net), CC BY 3.0. Cerberus, Phoenix, Thunderbird and Wendigo combine several of them. Fonts: Grenze and Atkinson Hyperlegible, SIL Open Font License.

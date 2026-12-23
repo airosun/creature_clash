@@ -52,7 +52,7 @@ const shortOf = u => E.dataOf(u).short || E.nameOf(u), isAre = u => (u.id === 'r
 const cap = x => x.replace(/^(<[^>]+>)?([a-z])/, (m, t = '', c) => t + c.toUpperCase());
 // Event text names creatures as @uid and sides as #0 or #1. This turns them into words for whoever is watching.
 // Huginn and Muninn are two birds, so their verbs need the plural.
-const PAIR = '\u0001', PAIR_VERB = Object.fromEntries('uses use,takes take,is are,heals heal,loses lose,drops drop,steals steal,recovers recover,comes come,swaps swap,rises rise,has have,sees see'.split(',').map(x => x.split(' ')));
+const PAIR = '\u0001', PAIR_VERB = Object.fromEntries('uses use,takes take,is are,heals heal,loses lose,drops drop,steals steal,recovers recover,comes come,swaps swap,rises rise,has have,sees see,drinks drink,guards guard,shields shield,arrives arrive'.split(',').map(x => x.split(' ')));
 function say(text, units) {
   const out = text.replace(/#([01])/g, (m, p) => (neutral() ? sideName(+p) : +p === G.me ? 'Your side' : 'The enemy side')).replace(/@(\w+)/g, (m, id, i) => {
     const u = units.find(x => x.uid === id); if (!u) return m;
@@ -69,7 +69,7 @@ const arrowsIcon = (arrows, down = false) => `<svg class="arrows ${down ? 'down'
 const arrowText = c => c.arrows.map(a => ({ [-1]: 'left', 0: 'straight', 1: 'right' }[a])).join(', ');
 // Which lanes a move covers, drawn as the enemy row above the user's own row.
 function aimIcon(c, mv) {
-  const top = { arrows: c.arrows, front: [0], wide: [-1, 0, 1], diag: [-1, 1], pick: [1], all: [-2, -1, 0, 1, 2], random3: [-2, 0, 1], scatter: [-2, -1, 0, 1, 2], maze: [-1, 1] }[mv.aim] || [], low = { self: [0], near: [-1, 0, 1], ally: [1] }[mv.aim] || [];
+  const top = { arrows: c.arrows, front: [0], wide: [-1, 0, 1], diag: [-1, 1], pick: [1], all: [-2, -1, 0, 1, 2], random3: [-2, 0, 1], scatter: [-2, -1, 0, 1, 2], maze: [-1, 1] }[mv.aim] || [], low = { self: [0], near: [-1, 0, 1], ally: [1], allies: [-2, -1, 0, 1, 2] }[mv.aim] || [];
   const cell = (o, y, on, me) => `<rect x="${(o + 2) * 9 + 1}" y="${y}" width="8" height="8" class="${on ? 'on' : ''} ${me ? 'me' : ''}"/>`;
   return `<svg class="pat" viewBox="0 0 46 20" aria-hidden="true">${[-2, -1, 0, 1, 2].map(o => cell(o, 1, top.includes(o)) + cell(o, 11, low.includes(o), o === 0)).join('')}</svg>`;
 }
@@ -118,6 +118,8 @@ const homeScreen = () => `<div class="home"><div class="frieze" aria-hidden="tru
 const card = (c, on, tag = '') => `<button type="button" class="card ${tag ? 'in' : ''} ${on ? 'focus' : ''}" data-act="focus" data-id="${c.id}" data-k="c-${c.id}" aria-pressed="${on}">${icon(c.id)}<b>${c.name}</b><span class="el-${c.type}">${icon(c.type)} ${c.type}</span>${tag ? `<em>${tag}</em>` : ''}</button>`;
 const num = c => (c.boss ? `B${c.no}` : `No. ${String(c.no).padStart(2, '0')}`);
 const bulk = c => c.hp + c.pa + c.sa + c.pd + c.sd;
+// Lets a search for Cu-sith find Cù-sìth.
+const fold = x => x.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const SORTS = {
   no: ['Number', c => c.no], name: ['Name', c => c.name], type: ['Type', c => TYPE_NAMES.indexOf(c.type)], from: ['Origin', c => c.from], hp: ['HP', c => c.hp], pa: ['Physical attack', c => c.pa], sa: ['Special attack', c => c.sa],
   pd: ['Physical defense', c => c.pd], sd: ['Special defense', c => c.sd], brk: ['Break bar', c => c.brk], total: ['Stat total', bulk],
@@ -131,9 +133,9 @@ const FILTERS = {
 const freshDex = () => ({ part: 'creatures', q: '', sort: 'no', down: false, type: '', stat: '', weak: '', arrows: '' });
 let dex = freshDex();
 function dexList() {
-  const by = SORTS[dex.sort][1], dir = dex.down ? -1 : 1, q = dex.q.trim().toLowerCase();
+  const by = SORTS[dex.sort][1], dir = dex.down ? -1 : 1, q = fold(dex.q.trim());
   return Object.values(dex.part === 'bosses' ? BOSSES : CREATURES).filter(c => Object.entries(FILTERS).every(([k, f]) => !dex[k] || (k === 'arrows' && c.boss) || f[2](c, dex[k])))
-    .filter(c => !q || c.name.toLowerCase().includes(q) || c.from.toLowerCase().includes(q) || (c.boss ? [...c.p1, ...c.p2, c.ult] : KINDS.map(k => c[k])).some(m => m.name.toLowerCase().includes(q)) || c.ability.name.toLowerCase().includes(q))
+    .filter(c => !q || fold(c.name).includes(q) || fold(c.from).includes(q) || (c.boss ? [...c.p1, ...c.p2, c.ult] : KINDS.map(k => c[k])).some(m => fold(m.name).includes(q)) || fold(c.ability.name).includes(q))
     .sort((a, b) => { const x = by(a), y = by(b); return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir || a.no - b.no; });
 }
 function dexCards() {
@@ -253,7 +255,7 @@ function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, se
     const threat = p !== top && s.intent && s.intent.kind === 'cols' && s.intent.lanes.includes(l);
     const say1 = [`${neutral() ? sideName(p) : p === G.me ? 'Your' : 'Enemy'} lane ${l + 1}`, ...us.map(x => `${E.nameOf(x)}, ${x.hp} of ${x.max} HP${x.broken ? ', broken' : ''}${Object.keys(x.fx).map(k => `, ${E.FX_TEXT[k][0]}`).join('')}`), ...ground.map(k => ({ fire: 'on fire', block: 'walled off', light: 'bright light', dark: 'darkness' }[k] || k)), threat && 'under threat'].filter(Boolean).join(', ');
     const plate = x => `<span class="plate ${x.lead ? 'mate' : ''}" data-plate="${x.uid}"><span class="nm">${order[x.uid] ? `<span class="num n${x.owner}">${order[x.uid]}</span>` : ''}${icon(E.dataOf(x).type, `c-${E.dataOf(x).type}`)}<span class="nt">${shortOf(x)}</span>${us.length > 1 ? `<span class="pfx" data-fxof="${x.uid}">${fxIcons(x, 3, 2)}</span>` : ''}</span><span class="hpn">${x.hp}</span><span class="hp ${hpClass(x)}"><i data-hp="${x.uid}" style="width:${x.hp / x.max * 100}%"></i></span>${E.dataOf(x).boss ? '' : `<span class="chg ${x.charge >= RULES.full ? 'full' : ''}"><i style="width:${x.charge}%"></i></span>`}</span>`;
-    return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${us.length > 2 ? 'stack3' : ''} ${u ? `z-${d.weak}` : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''}"
+    return `<button type="button" class="sq ${p === top ? 'top' : 'low'} ${boss ? 'boss' : ''} ${m.cls || ''} ${ground.map(k => 'g-' + (k === 'fire' && t.fire.hell ? 'hell' : k)).join(' ')} ${us.some(x => x.uid === sel) ? 'sel' : ''} ${u && u.uid === actor ? 'actor' : ''} ${us.length > 1 ? 'stack' : ''} ${us.length > 2 ? 'stack3' : ''} ${u ? `z-${d.weak}` : ''} ${threat ? (s.intent.charge && !s.intent.wound ? 'threat soon' : 'threat') : ''} ${u?.broken ? 'broken' : ''} ${u?.fx.stone ? 'stone' : ''} ${u?.fx.aloft ? 'aloft' : ''} ${u?.fx.burrow ? 'under' : ''}"
       ${boss ? 'style="grid-column:span 3"' : ''} data-act="${act}" data-p="${p}" data-q="${boss ? 2 : l}" data-k="t-${p}-${l}" aria-label="${say1}">
       ${ground.length ? `<span class="terrain">${ground.map(k => icon({ fire: 'Fire', puddle: 'puddle', ice: 'ice', light: 'Light', dark: 'Dark', block: 'wall' }[k], { fire: t.fire?.hell ? 'c-hell' : 'c-Fire', puddle: 'c-Water', ice: 'c-ice', light: 'c-Light', dark: 'c-Dark', block: '' }[k])).join('')}</span>` : ''}
       ${t.block ? icon('wall', 'wallfig') : ''}
@@ -262,7 +264,7 @@ function board(s, { marks = {}, dmg = [], news = [], cast = {}, actor = null, se
         ${u.broken ? '<span class="tagline">Broken</span>' : u.fx.stone ? '<span class="tagline">Stone</span>' : u.winding ? '<span class="tagline">Winding up</span>' : ''}
         ${us.length === 1 && Object.keys(u.fx).length ? `<span class="fxn" data-fxof="${u.uid}">${fxIcons(u, 6, 3)}</span>` : ''}</span><span class="plates">${us.map(plate).join('')}</span>` : ''}
       ${m.badge ? `<span class="badge ${told.length ? 'brief' : ''}">${m.badge}</span>` : ''}
-      ${us.map(x => cast[x.uid]).filter(Boolean).map(c => `<span class="cast ${c.mult > 1 ? 'weak' : c.mult < 1 ? 'resist' : ''}">${c.ko ? 'KO' : c.amount}${c.broke ? `${icon('broken')}` : ''}</span>`).slice(0, 1).join('')}
+      ${us.map(x => cast[x.uid]).filter(Boolean).map(c => `<span class="cast ${c.mult > 1 ? 'weak' : c.mult < 1 ? 'resist' : ''}">${c.ko ? 'KO' : c.miss ? 'Miss' : c.amount}${c.broke ? `${icon('broken')}` : ''}</span>`).slice(0, 1).join('')}
       ${hidden.length ? `<span class="dmgs ${told.length ? 'brief' : ''}">${hidden.map(x => `<span class="dmg ${x.mult > 1 ? 'weak' : x.mult < 1 ? 'resist' : ''}">${x.amount || !x.missed ? `-${x.amount}` : 'Miss'}${x.crit ? '<b>CRITICAL!</b>' : ''}${!x.amount ? '' : x.mult > 1 ? '<b>WEAK!</b>' : x.mult < 1 ? '<b>RESIST!</b>' : ''}${x.broke ? '<b class="brk">BREAK!</b>' : ''}</span>`).join('')}</span>` : ''}
       ${told.length ? `<span class="news ${hidden.length || m.badge ? 'after' : ''}">${told.map(n => `<b class="${n.tone}">${n.fx ? icon('fx-' + n.fx) : ''}${n.text}</b>`).join('')}</span>` : ''}</button>`;
   };
@@ -316,7 +318,7 @@ function forecast() {
   const o = legalOrders(), out = {};
   for (const [uid, a] of Object.entries(o.act)) if (['random3', 'scatter'].includes(E.moveOf(E.get(G.state, uid), a.kind).aim)) delete o.act[uid];
   const r = E.resolveTurn({ ...G.state, dry: true }, o); if (r.error) return out;
-  for (const e of r.events) if (e.kind === 'hit') for (const d of e.dmg) { const c = (out[d.uid] ||= { amount: 0, mult: 1 }); c.amount += d.amount; c.mult = d.mult !== 1 ? d.mult : c.mult; c.spot ||= d.spot; c.broke ||= d.broke; const u = e.view.units.find(x => x.uid === d.uid); c.ko = u.hp <= 0; }
+  for (const e of r.events) if (e.kind === 'hit') for (const d of e.dmg) { const c = (out[d.uid] ||= { amount: 0, mult: 1 }); c.amount += d.amount; c.mult = d.mult !== 1 ? d.mult : c.mult; c.spot ||= d.spot; c.broke ||= d.broke; const u = e.view.units.find(x => x.uid === d.uid); c.ko = u.hp <= 0; c.miss = d.missed && !c.amount; }
   return out;
 }
 const actOrder = (s, p) => { const o = {}; let n = 0; for (const l of LANES) { const u = E.inLane(s, p, l).find(x => !x.lead); if (u && !E.dataOf(u).boss) o[u.uid] = ++n; } return o; };
@@ -333,9 +335,9 @@ function planParts() {
   // A trio may strike with a different type in each lane, so color each lane by the type it will use.
   const joint = E.partners(m, doer).length ? E.jointOf(m, doer).combo : null, typeAt = l => (joint && E.jointType(joint, E.inLane(m, foe, l)[0] && E.dataOf(E.inLane(m, foe, l)[0]).type)) || E.dataOf(doer).type;
   if (dm && E.canAct(doer)) {
-    lanes = ['random3', 'scatter'].includes(dm.aim) ? [] : dm.aim === 'maze' ? act.target || [] : dm.power || dm.aim === 'pick' ? E.aimLanes(doer, dm, act.target) : [];
+    lanes = ['random3', 'scatter'].includes(dm.aim) ? [] : dm.aim === 'maze' ? act.target || [] : dm.power || dm.howl || dm.aim === 'pick' ? E.aimLanes(doer, dm, act.target) : [];
     if (dm.aim === 'pick' || dm.aim === 'maze') for (const l of LANES) if (dm.aim === 'pick' || !E.inLane(m, foe, l).length) marks[`${foe}-${l}`] = { cls: 'pickable' };
-    if (dm.aim === 'ally') for (const x of us) marks[`${p}-${x.lane}`] = { cls: act.target === x.uid ? 'aim aim-Sky' : 'pickable' };
+    if (dm.aim === 'ally') for (const x of us) if (!dm.ward || x !== doer) marks[`${p}-${x.lane}`] = { cls: act.target === x.uid ? 'aim aim-Sky' : 'pickable' };
     for (const l of lanes) marks[`${foe}-${l}`] = { cls: `aim aim-${typeAt(l)}`, badge: dm.aim === 'maze' ? 'Wall' : '' };
   }
   const lines = lanes.map(l => `<path style="stroke:var(--${typeAt(l)})" d="M${doer.lane * 20 + 10} 100L${l * 20 + 10} 0"/>`).join('');
@@ -366,7 +368,7 @@ function planPanel(x) {
   const waiting = us.filter(y => E.canAct(y) && !y.lead && !legalOrders().act[y.uid]).length;
   return `<h2>Round ${s.round}. ${two() ? `${sideName(p)}'s turn` : 'Your turn'}</h2>
     <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${shortOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
-    <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.src ? `From ${CREATURES[w.src].short || CREATURES[w.src].name}` : w.power ? `${w.bites ? `${w.bites} x ` : ''}${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
+    <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.tag && !w.src ? w.tag : w.src ? `From ${CREATURES[w.src].short || CREATURES[w.src].name}` : w.power ? `${w.bites ? `${w.bites} x ` : ''}${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
     ${middle(info)}
     <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split"><span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}"><span>Join ${shortOf(y)}<i class="${waitWith(m, y, u.uid) ? 'wait' : ''}">${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
       ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}><span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${shortOf(res)}`}</span></button>` : ''}
@@ -804,6 +806,7 @@ const ACT = {
       return us.length ? statsDialog(us[0].uid, m) : Object.keys(m.tiles[p][l]).length ? laneDialog(m, p, l) : undefined;
     }
     if (us.length) {
+      if (mv?.ward && us[0] === u && a.target == null) { G.msg = 'Choose another ally to guard.'; return render(); }
       if (mv?.aim === 'ally' && a.target == null) { a.target = us[0].uid; return render(); }
       if (us.some(x => x.uid === G.sel)) { const i = us.findIndex(x => x.uid === G.sel); if (us.length > 1) G.sel = us[(i + 1) % us.length].uid; else return statsDialog(G.sel, m); } else G.sel = us[0].uid;
       return render();

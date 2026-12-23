@@ -43,12 +43,13 @@ export const RULES = {
   hoardStep: 0.10, hoardMax: 3, gatekeeper: 0.08, rebirth: 0.25, treasureGuard: 0.8, hydraStep: 0.10,
   storm: 20, riddle: 20, straight: 1.25, slant: 0.85, unseen: 0.5, sickness: 0.05, smokeless: 1.25, marksman: 0.40, wail: 30,
   venom: 8, venomMax: 3, venomTurns: 3, heads: 1.2, drunk: 1.4, drunkMiss: 0.25, thought: 15, hermit: 1.2, bead: 8, lampOil: 0.08, strait: 25, pixie: 1, dead: 0.10,
+  chosenGain: 40, chosen: 0.25, chosenTurns: 2, ward: 0.5, blood: 0.20, sunburn: 15, mist: 0.50, feast: 0.03, feastMax: 10, grave: 0.20, fortune: 0.10, kettle: 0.7, hunter: 1.2, roots: 0.06, regrow: 0.08,
 };
 
 const L = -1, F = 0, R = 1;
 // aim: arrows = the creature's own arrows, front = straight ahead, wide = 3 lanes ahead, diag = both diagonals,
 //      pick = any one enemy lane, all = every enemy lane, random3 = 3 random enemy lanes,
-//      self, near = itself and allies beside it, ally = one ally or itself, maze = 2 open enemy lanes
+//      self, near = itself and allies beside it, ally = one ally or itself, allies = every ally on the field, maze = 2 open enemy lanes
 // inflict: effects on creatures hit, [name, turns]. ground: [kind, turns] left on the lanes hit.
 const mv = (name, power, aim, cd, text, extra = {}) => ({ name, power, aim, cd, text, hits: 1, ...extra });
 const c = (name, type, arrows, weak, [hp, pa, sa, pd, sd], ability, basic, skill, special) => ({ name, type, arrows, weak, brk: weak === 'center' ? RULES.brkCenter : RULES.brk, hp, pa, sa, pd, sd, ability: { name: ability[0], text: ability[1] }, basic, skill, special });
@@ -89,7 +90,7 @@ export const CREATURES = {
     { name: 'Viper Hiss' },
     mv('Confuse', 42, 'wide', 3, 'Blinds creatures hit for 2 turns.', { inflict: [['blind', 2]] }),
     mv('Petrify', 88, 'pick', 4, 'The creature hit turns to stone and cannot act next turn.', { inflict: [['stone', 1]] })),
-  unicorn: c('Unicorn', 'Light', [L, F], 'left', [300, 75, 125, 86, 115],
+  unicorn: c('Unicorn', 'Light', [L, F], 'left', [306, 75, 127, 87, 115],
     ['Purifying Horn', 'At the end of your turn, removes one harmful effect from each ally beside it.'],
     { name: 'Light Ray' },
     mv('Healing Glow', 0, 'near', 3, 'Heals itself and allies in the lanes beside it by 20% of their max HP.', { heal: 0.20 }),
@@ -209,11 +210,54 @@ export const CREATURES = {
     { name: 'Snapping Jaws' },
     mv('Charybdis', 40, 'wide', 3, 'Pulls each creature hit one lane toward Scylla, if that lane is open. The lane facing her floods with a puddle for 2 turns.', { pullIn: true, frontGround: ['puddle', 2] }),
     mv('Six Jaws', 30, 'wide', 3, '6 bites, split evenly among the creatures there. A lone target takes all 6.', { bites: 6 })),
-  fairy: c('Fairy', 'Light', [F], 'left', [330, 55, 143, 97, 135],
+  fairy: c('Fairy', 'Light', [F], 'left', [336, 55, 145, 97, 135],
     ['Pixie Dust', 'Joint attack effects recharge 1 turn sooner when Fairy takes part.'],
     { name: 'Pixie Spark' },
     mv('Fairy Mischief', 0, 'pick', 3, 'One enemy trades lanes with the ally closest to it. Charges Fairy\'s special by 20.', { trade: true, gain: 20 }),
     mv('Midsummer Dream', 90, 'wide', 3, 'The creature straight ahead falls asleep and cannot act next turn, unless another hit wakes it.', { dream: true })),
+  valkyrie: c('Valkyrie', 'Light', [F], 'center', [348, 134, 92, 110, 106],
+    ['Chooser of the Slain', 'When an ally is knocked out, the creature that replaces it enters with 40% charge and does 25% more damage for 2 turns. If nobody is left in reserve, Valkyrie gets this instead.'],
+    { name: 'Spear Thrust' },
+    mv('Shield Maiden', 0, 'ally', 3, 'Guards one other ally. Until your next turn ends, Valkyrie takes half the damage attacks do to it.', { ward: true }),
+    mv('Ride of the Valkyries', 95, 'wide', 3, 'Every ally on the field does 20% more damage until your next turn ends.', { team: ['might', 1, 0.20], cheer: 'Every ally is strengthened until their next turn ends.' })),
+  vampire: c('Vampire', 'Dark', [F, R], 'right', [338, 134, 100, 96, 103],
+    ['Blood Drinker', 'Heals for 20% of the damage it does. Bright light burns it for 15 damage instead of healing it.'],
+    { name: 'Fanged Bite' },
+    mv('Mist Form', 0, 'self', 3, 'Clears its harmful effects. Attacks on it have a 50% chance to miss until your next turn ends. Charges its special by 20.', { cleanse: true, self: [['mist', 1]], gain: 20 }),
+    mv('Crimson Feast', 140, 'pick', 3, 'The creature hit cannot be healed for 2 turns.', { inflict: [['bitten', 2]] })),
+  wendigo: c('Wendigo', 'Water', [L, F, R], 'left', [340, 119, 80, 102, 88],
+    ['Insatiable', 'Does 3% more damage for each creature it has hit since it entered the field, up to 30%.'],
+    { name: 'Gnaw' },
+    mv('Famine', 45, 'wide', 3, 'Creatures hit gain no special charge for 2 turns.', { inflict: [['starved', 2]] }),
+    mv('Devour', 155, 'front', 3, 'Counts as 3 hits for Insatiable.', { feast: 3 })),
+  ghoul: c('Ghoul', 'Earth', [F, R], 'right', [332, 117, 70, 104, 88],
+    ['Grave Robber', 'Heals 20% of its max HP whenever any creature is knocked out.'],
+    { name: 'Rotting Claws' },
+    mv('Burrow', 0, 'self', 4, 'Digs underground. Until your next turn starts, nothing can hit it except the joint attack Earthquake.', { self: [['burrow', 1]] }),
+    mv('Open Graves', 105, 'wide', 3, '25% stronger against creatures with a harmful effect.', { prey: 1.25 })),
+  camazotz: c('Camazotz', 'Fire', [L, F], 'right', [306, 125, 90, 90, 90],
+    ['House of Bats', 'At the end of your turn, the lane facing it fills with darkness for 2 turns. Darkness never makes Camazotz miss.'],
+    { name: 'Wing Slash' },
+    mv('Stolen Flame', 60, 'pick', 3, 'Burns the creature hit for 2 turns. 40% stronger against a creature in darkness.', { inflict: [['burn', 2]], gloomMult: 1.4 }),
+    mv('Beheading', 150, 'front', 3, 'Knocks the target out if it is left below 15% of its HP. This does not work on bosses.', { behead: 0.15 })),
+  cusith: c('C\u00f9-s\u00ecth', 'Light', [L, F], 'left', [345, 139, 88, 101, 101],
+    ['Silent Hunter', 'Does 20% more damage on a turn when it changed lanes.'],
+    { name: 'Rending Bite' },
+    mv('Three Barks', 0, 'all', 2, 'Changes each time it is used, then starts over. First bark: drains 10% charge from every enemy. Second: no enemy can change lanes next turn. Third: 80 power to every enemy lane.', { barks: [
+      { tag: 'First bark', howl: true, drain: 10, text: 'First bark: drains 10% special charge from every enemy. The next bark holds them.' },
+      { tag: 'Second bark', howl: true, inflict: [['rooted', 1]], text: 'Second bark: no enemy can change lanes next turn. The next bark attacks.' },
+      { tag: 'Third bark', power: 80, text: 'Third bark: hits every enemy lane. Then the barks start over.' }] }),
+    mv('Moorland Hunt', 140, 'pick', 3, 'C\u00f9-s\u00ecth then moves to face that lane, if its own side is open there.', { chase: true })),
+  tanuki: c('Tanuki', 'Fire', [L, R], 'center', [368, 85, 113, 108, 101],
+    ['Good Fortune', 'Every ally on the field, Tanuki included, has 10% more chance of a critical hit.'],
+    { name: 'Leaf Trick' },
+    mv('Belly Drum', 0, 'near', 3, 'Charges the specials of Tanuki and allies in the lanes beside it by 20.', { allyGain: 20 }),
+    mv('Boiling Kettle', 95, 'wide', 3, 'Burns creatures hit for 2 turns. Tanuki takes 30% less damage until your next turn ends.', { inflict: [['burn', 2]], after: ['kettle', 1] })),
+  dryad: c('Dryad', 'Earth', [F], 'right', [318, 55, 111, 92, 116],
+    ['Deep Roots', 'At the end of your turn, if Dryad stayed in its lane, it heals the most hurt ally on the field, or itself, by 6% of max HP.'],
+    { name: 'Thorn Lash' },
+    mv('Blooming Grove', 0, 'allies', 4, 'Every ally on the field, wherever it stands, heals 8% of its max HP at the end of your turn for 3 turns.', { buff: ['regrow', 3] }),
+    mv("Forest's Embrace", 85, 'wide', 3, 'Creatures hit cannot change lanes next turn. Heals every ally on the field by 10% of max HP.', { inflict: [['rooted', 1]], healAll: 0.10 })),
 };
 CREATURES.ravens.short = 'Ravens'; CREATURES.orochi.short = 'Orochi';   // for places too small for the full name
 
@@ -264,6 +308,10 @@ const ORIGIN = {
   ravens: ['Scandinavia', 'Norse mythology, Odin\'s ravens. Their names mean thought and memory.'], tengu: ['Japan', 'Japanese folklore.'],
   kumiho: ['Korea', 'Korean folklore, the nine-tailed fox.'], bakeneko: ['Japan', 'Japanese folklore, a house cat grown old and strange.'],
   scylla: ['Greece', 'Greek mythology, across the strait from the whirlpool Charybdis.'], fairy: ['Ireland', 'Irish folklore. Many countries tell of fairies.'],
+  valkyrie: ['Scandinavia', 'Norse mythology. They choose who falls in battle and bring them to Valhalla.'], vampire: ['Romania', 'Best known from Romanian folklore. Many countries tell of the blood-drinking dead.'],
+  wendigo: ['North America', 'Stories of Algonquian peoples in Canada and the United States, a spirit of winter and hunger.'], ghoul: ['Arabia', 'Arabic folklore, a desert creature that haunts graves.'],
+  camazotz: ['Guatemala', 'The death bat of the Popol Vuh, a book of the K\'iche\' Maya.'], cusith: ['Scotland', 'Scottish folklore, a huge fairy hound that hunts in silence and barks only three times.'],
+  tanuki: ['Japan', 'Japanese folklore. The kettle comes from the tale of a tanuki that turned into one.'], dryad: ['Greece', 'Greek mythology, a nymph of the trees.'],
   fenrir: ['Scandinavia', 'Norse mythology.'], leviathan: ['Ancient Israel', 'The Hebrew Bible.'], behemoth: ['Ancient Israel', 'The Hebrew Bible.'],
   typhon: ['Greece', 'Greek mythology.'], quetzalcoatl: ['Mexico', 'Aztec mythology.'], surtr: ['Scandinavia', 'Norse mythology.'],
 };
@@ -278,7 +326,7 @@ for (const [id, x] of Object.entries(CREATURES)) {
 }
 for (const [id, x] of Object.entries(BOSSES)) { x.id = id; x.boss = true; x.arrows = [0]; x.stat = x.pa >= x.sa ? 'p' : 's'; x.ability = { name: 'Titan', text: 'Fills the middle 3 lanes. Cannot be pulled, stopped from moving, charmed, cursed or turned to stone.' }; }
 
-export const AIM_TEXT = { arrows: 'Follows its arrows', front: 'Straight ahead', wide: '3 lanes ahead', diag: 'Both diagonals', pick: 'Any enemy lane', all: 'All enemy lanes', scatter: 'Random enemies', random3: '3 random lanes', self: 'Itself', near: 'Itself and allies beside it', ally: 'One ally or itself', maze: '2 open enemy lanes' };
+export const AIM_TEXT = { arrows: 'Follows its arrows', front: 'Straight ahead', wide: '3 lanes ahead', diag: 'Both diagonals', pick: 'Any enemy lane', all: 'All enemy lanes', scatter: 'Random enemies', random3: '3 random lanes', self: 'Itself', near: 'Itself and allies beside it', ally: 'One ally or itself', allies: 'Every ally on the field', maze: '2 open enemy lanes' };
 export const DIFFICULTY = {
   easy: { name: 'Easy', noise: 60, waves: [0.6, 0.7, 0.75] },
   normal: { name: 'Normal', noise: 14, waves: [0.75, 0.88, 1] },
