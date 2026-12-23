@@ -54,8 +54,8 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(720px, 94vw); max-
 .air { height: calc(var(--d) * 1.5); display: grid; align-content: end; justify-items: center; perspective: 900px; position: relative; } .hop { width: var(--d); height: var(--d); transform-style: preserve-3d; position: relative; z-index: 1; }
 .shade { width: calc(var(--d) * .8); height: 12px; margin-top: 6px; border-radius: 50%; background: #17212b; opacity: .4; filter: blur(5px); }
 .coin, .coin > * { position: absolute; inset: 0; border-radius: 50%; } .coin { transform-style: preserve-3d; } .coin i { background: #7d531b; }
-.face { backface-visibility: hidden; padding: 6%; background: conic-gradient(#b98435, #ecc983, #a06d27, #d9a951, #8d5e20, #e6bf74, #b98435); } .f0 { transform: translateZ(8px); } .f1 { transform: rotateX(180deg) translateZ(8px); }
-.disc { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #6b4513; display: grid; align-content: center; justify-items: center; gap: 4%; color: #fff; background: var(--blue-cubes); overflow: hidden; } .f1 .disc { background: var(--red-cubes); }
+.face { backface-visibility: hidden; padding: 6%; background: conic-gradient(#b98435, #ecc983, #a06d27, #d9a951, #8d5e20, #e6bf74, #b98435); } .toss .heads { transform: translateZ(8px); } .toss .tails { transform: rotateX(180deg) translateZ(8px); }
+.disc { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #6b4513; display: grid; align-content: center; justify-items: center; gap: 4%; color: #fff; background: var(--blue-cubes); overflow: hidden; } .tails .disc { background: var(--red-cubes); }
 .disc .icon { font-size: calc(var(--d) * .38); color: #f3dcab; } .disc b { font: 700 calc(var(--d) * .16)/1.15 Grenze, Georgia, serif; white-space: nowrap; }
 @media (max-height: 450px) { .toss { --d: 34dvh; gap: .4rem; } }
 .name { display: block; margin-bottom: 1rem; } input[type=text][data-name] { font: inherit; color: inherit; background: #fff; border: 1.5px solid var(--line); border-radius: 4px; min-height: 44px; padding: .4rem .6rem; width: 100%; }

@@ -417,7 +417,7 @@ function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); 
 // Who won the opening coin flip, for the first turn and the log.
 const flip = () => { const p = G.state.first; return `Coin flip: ${p === G.me && !two() ? 'you go' : named(p) || two() ? `${sideName(p)} goes` : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
 // The opening coin: player 1 on the blue face, player 2 on the red one. The winner is already in the state, the coin only shows it.
-const coinFace = p => { const lead = E.active(G.state, p).sort((a, b) => a.lane - b.lane)[0]; return `<div class="face f${p}"><span class="disc">${icon(lead.id)}<b>${playerName(p)}</b></span></div>`; };
+const coinFace = p => { const lead = E.active(G.state, p).sort((a, b) => a.lane - b.lane)[0]; return `<div class="face ${p ? 'tails' : 'heads'}"><span class="disc">${icon(lead.id)}<b>${playerName(p)}</b></span></div>`; };
 const coinScreen = () => `<div class="toss"><h2 id="toss-say" role="status">Who goes first?</h2><div class="air"><div class="hop"><div class="coin" aria-hidden="true">${coinFace(0)}${[-6, -4, -2, 0, 2, 4, 6].map(z => `<i style="transform:translateZ(${z}px)"></i>`).join('')}${coinFace(1)}</div></div><div class="shade"></div></div><button type="button" data-act="landed" data-k="landed">Skip</button></div>`;
 function tossCoin() {
   const me = ++playing, p = G.state.first, on = () => me === playing && G.phase === 'coin', end = 360 * 5 + 180 * p;
