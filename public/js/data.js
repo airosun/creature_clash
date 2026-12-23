@@ -108,7 +108,7 @@ export const MOVES = {
   clawStrike: m('Claw Strike', 'Earth', 30, 'pair', 0, 'Two hits on both squares.', { melee: true, hits: 2 }),
   screech: m('Screech', 'Sky', 40, 'row', 2, 'Creatures hit lose 20% Defense for 2 turns.', { screech: true }),
   radiance: m('Radiance', 'Light', 40, 'row', 3, 'Blinds creatures hit. The user stands in bright light for 3 turns.', { blind: true, glow: true }),
-  maze: m('Maze', 'Earth', 0, 'maze', 3, 'Blocks 2 open enemy squares for 2 turns. Each enemy keeps at least 1 way out.'),
+  maze: m('Maze', 'Earth', 0, 'maze', 3, 'Blocks any 2 enemy squares next turn. A square stays open if a creature is on it when Maze lands.'),
   confuse: m('Confuse', 'Dark', 30, 'block', 3, 'Blinds creatures hit.', { blind: true }),
   curse: m('Curse', 'Dark', 0, 'enemy', 3, 'The target cannot use its last move for 2 turns. Fails if it has not used one.'),
   hornStrike: m('Horn Strike', 'Earth', 90, 'single', 0, 'One heavy blow.', { melee: true }),

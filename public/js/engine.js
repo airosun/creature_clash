@@ -166,12 +166,8 @@ function basePattern(move) {
 }
 export const needsTarget = (move, s = null) => ['three', 'maze', 'copy', 'enemy'].includes(move.pattern) || (patternOptions(move, s)?.length > 1);
 
-// Can this open square be blocked without sealing an enemy in?
-export function canBlock(s, side, pos, extra = []) {
-  if (!isOpen(s, pos) || at(s, side, pos) || tileOn(s, side, pos, 'block') || extra.includes(pos)) return false;
-  const shut = q => !isOpen(s, q) || q === pos || extra.includes(q) || tileOn(s, side, q, 'block') || !!at(s, side, q);
-  return active(s, side).every(c => neighbors(c.pos).some(q => !shut(q)));
-}
+// A block only lands on a square nobody is standing on.
+export const canBlock = (s, side, pos) => isOpen(s, pos) && !at(s, side, pos);
 
 export function stepOptions(s, c, allyOrder = {}) {
   if (!canStep(s, c)) return [];
@@ -183,14 +179,13 @@ export function stepOptions(s, c, allyOrder = {}) {
     if (!ally) return true;
     if (allyOrder.step === q) return false;                         // ally is already heading there
     if (ally.pos !== q || allyOrder.step != null) return true;
-    if (allyOrder.switchTo) return true;                            // swaps with the newcomer
     if (!canStep(s, ally)) return false;                            // a held ally cannot be swapped
     return !tileOn(s, c.owner, c.pos, 'block') || has(s, ally, 'ascend');
   });
 }
 
 /* ---------- orders ---------- */
-// orders for a player: { [uid]: { switchTo: uid } | { step: pos|null, move: { id, target }|null } }
+// orders for a player: { [uid]: { switchTo: uid, step: pos|null } | { step: pos|null, move: { id, target }|null } }
 // target: { tiles: [...] } for squares, plus { to } for Abyss, or { uid } for a creature.
 
 export const shotsOf = move => move.shots || 3;
@@ -225,13 +220,12 @@ export function ordersError(s, p, orders) {
     if (!o) continue;
     if (o.switchTo) {
       if (!reserve(s, p).some(r => r.uid === o.switchTo)) return 'That reserve is not available.';
-      continue;
     }
     if (o.step != null) {
       const ally = mine.find(a => a !== c);
       if (!stepOptions(s, c, ally ? orders[ally.uid] || {} : {}).includes(o.step)) return `${nameOf(c)} cannot step there.`;
     }
-    if (o.move) {
+    if (o.move && !o.switchTo) {
       if (!canUse(s, c, o.move.id)) return `${nameOf(c)} cannot use that move right now.`;
       const e = targetError(s, c, MOVES[o.move.id], o.move.target)
         || (c.twin != null && MOVES[o.move.id].power && o.move.target2 ? targetError(s, c, MOVES[o.move.id], o.move.target2) : null);
@@ -331,23 +325,6 @@ export function resolveTurn(state, orders) {
   };
   const openFor = (c, q) => !at(s, c.owner, q) && (!tileOn(s, c.owner, q, 'block') || has(s, c, 'ascend'));
 
-  // 1. Switches
-  const leaving = bySpeed(started.filter(c => order(c).switchTo));
-  const guards = started.filter(c => c.id === 'cerberus').map(c => ({ owner: c.owner, lane: laneOf(c.pos) }));
-  for (const c of leaving) {
-    const inn = get(s, order(c).switchTo), pos = c.pos;
-    let extra = '';
-    slot('switch', c, { into: inn.id });
-    if (guards.some(g => g.owner !== c.owner && g.lane === laneOf(pos))) {
-      const loss = Math.min(c.hp - 1, Math.round(c.max * RULES.gatekeeper));
-      hurt(c, loss, 'Dark'); extra = ` Gatekeeper takes ${loss} HP on the way out.`;
-    }
-    c.pos = null; c.twin = null; c.fx = {};
-    inn.pos = pos; enter(s, inn);
-    replacedBy[c.uid] = inn.uid;
-    ev(`${nameOf(c)} switches out for ${nameOf(inn)}.${extra}`, { side: c.owner, tiles: [pos], kind: 'switch' });
-  }
-
   const actors = started.filter(c => !order(c).switchTo);
   const fires = new Set(actors.filter(c => order(c).move && MOVES[order(c).move.id].charge && chargeReady(state, get(state, c.uid))).map(c => c.uid));
   const spend = (c, mv, free = false) => {
@@ -359,7 +336,7 @@ export function resolveTurn(state, orders) {
     if (!c.used.includes(mv.id)) c.used.push(mv.id);
   };
 
-  // 2. Moves that go first
+  // 1. Moves that go first
   for (const c of bySpeed(actors.filter(c => order(c).move && MOVES[order(c).move.id].first))) {
     if (c.ko || over()) continue;
     const mv = MOVES[order(c).move.id], t = order(c).move.target, prev = c.last;
@@ -377,7 +354,7 @@ export function resolveTurn(state, orders) {
     }
     if (mv.id === 'submerge') { setFx(s, c, 'submerged', 0); setFx(s, c, 'heavy', 1, {}, 1); setFx(s, c, 'deep', 1, {}, 1); ev(`${nameOf(c)} uses Submerge and slips out of reach.`, info); }
     if (mv.id === 'camouflage') {
-      const src = get(s, replacedBy[t.uid] || t.uid);
+      const src = get(s, t.uid);
       setFx(s, c, 'camo', 2, { aff: { ...affinityOf(s, src) } });
       const a = c.fx.camo.aff;
       ev(`${nameOf(c)} uses Camouflage to copy ${nameOf(src)}. It now resists ${a.resist} and is weak to ${a.weak}.`, info);
@@ -385,8 +362,8 @@ export function resolveTurn(state, orders) {
     answer(c, mv, prev); settle();
   }
 
-  // 3. Steps, all at once
-  const steppers = bySpeed(actors.filter(c => order(c).step != null && !c.ko));
+  // 2. Steps, all at once
+  const steppers = bySpeed(started.filter(c => order(c).step != null && !c.ko));
   if (steppers.length && !over()) {
     slot('step', null, { who: steppers.map(c => ({ id: c.id, owner: c.owner })) });
     const from = Object.fromEntries(s.creatures.map(c => [c.uid, c.pos]));
@@ -406,6 +383,23 @@ export function resolveTurn(state, orders) {
       const slowed = mine.find(c => has(s, c, 'labyrinth') && c.fx.labyrinth.until === s.turn + 1);
       ev(`Player ${p + 1}: ${mine.map(plain).join(' and ')} ${mine.length > 1 ? 'step' : 'steps'}.${slowed ? ` Labyrinth slows ${plain(slowed)}.` : ''}`, { side: p, tiles: mine.map(c => c.pos), kind: 'step' });
     }
+  }
+
+  // 3. Switches. A creature that stepped first hands over its new square.
+  const leaving = bySpeed(over() ? [] : started.filter(c => order(c).switchTo && !c.ko));
+  const guards = started.filter(c => c.id === 'cerberus' && !c.ko).map(c => ({ owner: c.owner, lane: laneOf(c.pos) }));
+  for (const c of leaving) {
+    const inn = get(s, order(c).switchTo), pos = c.pos;
+    let extra = '';
+    slot('switch', c, { into: inn.id });
+    if (guards.some(g => g.owner !== c.owner && g.lane === laneOf(pos))) {
+      const loss = Math.min(c.hp - 1, Math.round(c.max * RULES.gatekeeper));
+      hurt(c, loss, 'Dark'); extra = ` Gatekeeper takes ${loss} HP on the way out.`;
+    }
+    c.pos = null; c.twin = null; c.fx = {};
+    inn.pos = pos; enter(s, inn);
+    replacedBy[c.uid] = inn.uid;
+    ev(`${nameOf(c)} switches out for ${nameOf(inn)}.${extra}`, { side: c.owner, tiles: [pos], kind: 'switch' });
   }
 
   // 4. Everything else, fastest first. Speed is checked again after every move.
@@ -521,8 +515,9 @@ export function resolveTurn(state, orders) {
       ev(`${used} Puddles form on both sides.`, { side: c.owner, tiles: [c.pos], kind: 'buff', actor: c.uid });
     } else if (mv.id === 'maze') {
       const done = [];
-      for (const q of target.tiles) if (canBlock(s, foe, q)) { s.tiles[foe][q].block = { until: s.turn + 2 }; done.push(q); }
-      ev(`${used} ${done.length === 2 ? 'Two squares are walled off.' : done.length ? 'One square is walled off.' : 'Nothing could be walled off.'}`, { side: foe, tiles: target.tiles, kind: done.length ? 'debuff' : 'miss', actor: c.uid });
+      for (const q of target.tiles) if (canBlock(s, foe, q)) { s.tiles[foe][q].block = { until: s.turn + 1 }; done.push(q); }
+      const full = target.tiles.filter(q => !done.includes(q)).map(q => at(s, foe, q)).filter(Boolean).map(nameOf);
+      ev(`${used} ${done.length === 2 ? 'Two squares are walled off.' : done.length ? 'One square is walled off.' : 'Nothing is walled off.'}${full.length ? ` ${full.join(' and ')} got there first.` : ''}`, { side: foe, tiles: target.tiles, kind: done.length ? 'debuff' : 'miss', actor: c.uid });
     } else if (mv.id === 'newHead') {
       const gain = Math.min(c.max - c.hp, Math.round(c.max * mv.healShare));
       c.hp += gain;

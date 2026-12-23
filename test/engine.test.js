@@ -144,9 +144,34 @@ test('Maze accepts a single square', () => {
   assert.ok(E.tileOn(o.state, 1, 4, 'block'));
 });
 
-test('Maze never seals an enemy in', () => {
-  const o = run(setup([['minotaur', 0], ['griffin', 5]], [['unicorn', 0], ['medusa', 5]]), { '0-0': mv('maze', { tiles: [1, 3] }) });
-  assert.equal(E.stepOptions(o.state, E.get(o.state, '1-0')).length, 1);
+test('Maze can go anywhere, lasts one turn, and can seal an enemy in', () => {
+  const at0 = () => setup([['minotaur', 0], ['griffin', 5]], [['unicorn', 0], ['medusa', 5]]);
+  let s = run(at0(), { '0-0': mv('maze', { tiles: [1, 3] }) }).state;
+  assert.deepEqual(E.stepOptions(s, E.get(s, '1-0')), []);
+  s = run(s).state; assert.equal(E.stepOptions(s, E.get(s, '1-0')).length, 2);
+  // aimed at an occupied square: it lands only if the creature leaves
+  s = run(at0(), { '0-0': mv('maze', { tiles: [0, 4] }) }, { '1-0': { step: 1, move: null } }).state;
+  assert.ok(E.tileOn(s, 1, 0, 'block') && E.tileOn(s, 1, 4, 'block'));
+});
+test('a creature that steps onto the square first stops the block', () => {
+  const o = run(setup([['minotaur', 0], ['griffin', 5]], [['unicorn', 0], ['medusa', 5]]), { '0-0': mv('maze', { tiles: [1, 3] }) }, { '1-0': { step: 1, move: null } });
+  assert.ok(!o.state.tiles[1][1].block && o.state.tiles[1][3].block);
+  assert.match(text(o), /One square is walled off\. .*Unicorn got there first/);
+});
+test('a creature can step and then switch; the reserve takes the new square', () => {
+  const s = setup([['minotaur', 0], ['griffin', 5]], [['unicorn', 0], ['medusa', 5]]);
+  let o = run(s, { '0-0': { switchTo: '0-2', step: 1 } });
+  assert.equal(E.get(o.state, '0-2').pos, 1); assert.equal(E.get(o.state, '0-0').pos, null);
+  assert.deepEqual(o.timeline.map(x => x.phase).slice(0, 2), ['step', 'switch']);
+  assert.ok(E.ordersError(s, 0, { '0-0': { switchTo: '0-2', step: 5 } }));
+  // swapping with an ally first
+  o = run(setup([['minotaur', 0], ['griffin', 1]], [['unicorn', 0], ['medusa', 5]]), { '0-0': { switchTo: '0-2', step: 1 } });
+  assert.deepEqual([E.get(o.state, '0-1').pos, E.get(o.state, '0-2').pos], [0, 1]);
+});
+test('stepping out of Cerberus’s lane before switching avoids Gatekeeper', () => {
+  const s = setup([['cerberus', 0], ['griffin', 5]], [['minotaur', 0], ['medusa', 5]]);
+  assert.equal(E.get(run(s, {}, { '1-0': { switchTo: '1-2', step: 1 } }).state, '1-0').hp, 340);
+  assert.equal(E.get(run(s, { '0-0': { step: 1, move: null } }, { '1-0': { switchTo: '1-2', step: 1 } }).state, '1-0').hp, 306);
 });
 
 test('allies can swap places, and both can step at once', () => {
@@ -257,8 +282,8 @@ test('mirrored creatures are named by owner', () => {
 test('timeline lists actors in the order they act', () => {
   const s = setup([['phoenix', 0], ['kraken', 5, ['submerge']]], [['minotaur', 0], ['medusa', 5]]);
   const o = run(s, { '0-0': mv('windScythe', { tiles: [0, 4] }), '0-1': mv('submerge') }, { '1-0': mv('hornStrike', { tiles: [0] }, 1), '1-1': { switchTo: '1-2' } });
-  assert.deepEqual(o.timeline.map(x => x.phase), ['switch', 'first', 'step', 'move', 'move']);
-  assert.deepEqual(o.timeline.filter(x => x.uid).map(x => x.uid), ['1-1', '0-1', '0-0', '1-0']);
+  assert.deepEqual(o.timeline.map(x => x.phase), ['first', 'step', 'switch', 'move', 'move']);
+  assert.deepEqual(o.timeline.filter(x => x.uid).map(x => x.uid), ['0-1', '1-1', '0-0', '1-0']);
   o.timeline.forEach(x => assert.ok(o.events[x.at]));
   const k = setup([['griffin', 0], ['unicorn', 5]], [['minotaur', 0], ['medusa', 5]]);
   k.creatures[4].hp = 1;

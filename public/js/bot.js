@@ -72,14 +72,15 @@ export function randomTeam(r = Math.random) {
 export function botOrders(s, p, r = Math.random) {
   const orders = {}, foes = E.active(s, 1 - p);
   for (const c of E.active(s, p)) {
-    const taken = Object.values(orders).map(o => o.switchTo);
-    const bench = E.reserve(s, p).filter(b => !taken.includes(b.uid));
-    const inn = bench.sort((a, b) => matchup(s, b) - matchup(s, a))[0];
-    if (inn && s.turn > 1 && matchup(s, inn) - matchup(s, c) > 0.5 && r() < 0.25) { orders[c.uid] = { switchTo: inn.uid }; continue; }
     const ally = E.active(s, p).find(a => a !== c);
     const steps = E.stepOptions(s, c, ally ? orders[ally.uid] || {} : {});
     const spots = [c.pos, ...steps].map(q => [danger(s, c, q) * (0.6 + r() * 0.8), q]).sort((a, b) => a[0] - b[0]);
-    const o = { step: spots[0][1] === c.pos ? null : spots[0][1], move: null };
+    const stepTo = spots[0][1] === c.pos ? null : spots[0][1];
+    const taken = Object.values(orders).map(o => o.switchTo);
+    const bench = E.reserve(s, p).filter(b => !taken.includes(b.uid));
+    const inn = bench.sort((a, b) => matchup(s, b) - matchup(s, a))[0];
+    if (inn && s.turn > 1 && matchup(s, inn) - matchup(s, c) > 0.5 && r() < 0.25) { orders[c.uid] = { switchTo: inn.uid, step: stepTo }; continue; }
+    const o = { step: stepTo, move: null };
     // A later order must not break an earlier one
     if (ally && orders[ally.uid]?.step === c.pos && o.step == null && !E.canStep(s, c)) delete orders[ally.uid].step;
     let best = -1, others = [];
@@ -94,7 +95,7 @@ export function botOrders(s, p, r = Math.random) {
         let target = null;
         if (mv.pattern === 'enemy') target = { uid: pick(r, foes).uid };
         if (mv.pattern === 'copy') target = { uid: pick(r, [...foes, ...E.active(s, p).filter(a => a !== c)]).uid };
-        if (mv.pattern === 'maze') { const a = pick(r, E.openSquares(s)); target = { tiles: [a, pick(r, E.openSquares(s).filter(q => q !== a))] }; }
+        if (mv.pattern === 'maze') { const e = pick(r, foes), near = E.neighbors(e.pos).filter(q => E.canBlock(s, 1 - p, q)), rest = E.openSquares(s).filter(q => !near.includes(q)); const [a, b] = [...near.sort(() => r() - 0.5), ...rest.sort(() => r() - 0.5)]; target = { tiles: [a, b] }; }
         let v = BASE[id];
         if (id === 'healingGlow') v = E.active(s, p).reduce((x, a) => x + Math.min(65, a.max - a.hp), 0) * 0.7;
         const near = ally && E.neighbors(c.pos).includes(ally.pos);
@@ -111,6 +112,6 @@ export function botOrders(s, p, r = Math.random) {
     orders[c.uid] = o;
   }
   // Drop any step that turned out illegal once both orders were known
-  if (E.ordersError(s, p, orders)) for (const o of Object.values(orders)) if (!o.switchTo) o.step = null;
+  if (E.ordersError(s, p, orders)) for (const o of Object.values(orders)) o.step = null;
   return orders;
 }

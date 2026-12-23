@@ -133,7 +133,7 @@ function board(s, bottom, { ownMarks = {}, foeMarks = {}, ghosts = {}, damage = 
 
 /* ---------- planning ---------- */
 const ord = uid => (G.orders[G.p][uid] ||= { step: null, move: null });
-const cleaned = p => Object.fromEntries(Object.entries(G.orders[p]).map(([u, o]) => [u, o.switchTo ? { switchTo: o.switchTo } : { step: o.step, move: o.move ? { id: o.move.id, target: o.move.target, ...(o.move.target2 ? { target2: o.move.target2 } : {}) } : null }]));
+const cleaned = p => Object.fromEntries(Object.entries(G.orders[p]).map(([u, o]) => [u, o.switchTo ? { switchTo: o.switchTo, step: o.step } : { step: o.step, move: o.move ? { id: o.move.id, target: o.move.target, ...(o.move.target2 ? { target2: o.move.target2 } : {}) } : null }]));
 const allyOf = c => E.active(G.state, c.owner).find(a => a !== c);
 const allyOrder = c => { const a = allyOf(c); return a ? G.orders[c.owner][a.uid] || {} : {}; };
 
@@ -157,7 +157,7 @@ function aimHint(mv, t, c) {
   if (['fire3', 'snow'].includes(mv.pattern) || mv.pattern === 'random3') return 'The squares are picked at random.';
   if (E.patternOptions(mv, G.state)?.length === 1) return E.patternOptions(mv, G.state)[0].length === E.openSquares(G.state).length ? 'Covers every enemy square.' : 'Always hits the same squares.';
   if (mv.pattern === 'three') return (t?.tiles?.length || 0) < E.shotsOf(mv) ? `Tap enemy squares to aim. ${E.shotsOf(mv) - (t?.tiles?.length || 0)} left.` : 'All aimed. Tap again to start over.';
-  if (mv.pattern === 'maze') return ['Tap 2 open enemy squares to block.', 'Tap 1 more, or lock in with just this one.', 'Both squares chosen.'][t?.tiles?.length || 0];
+  if (mv.pattern === 'maze') return ['Tap any 2 enemy squares to block next turn.', 'Tap 1 more, or lock in with just this one.', 'Both squares chosen.'][t?.tiles?.length || 0];
   if (mv.reposition) return !t ? 'Tap the enemy square to hit.' : t.to == null ? 'Now tap where to send the creature.' : `Sends the creature to the ${squareName(t.to)} square. Tap to aim again.`;
   if (mv.pattern === 'enemy') return t ? `Targeting ${E.nameOf(E.get(G.state, t.uid))}.` : 'Tap an enemy creature.';
   if (mv.pattern === 'copy') { const e = t && E.get(G.state, t.uid), a = e && E.affinityOf(G.state, e); return t ? `Copying ${E.nameOf(e)}: resists ${a.resist}, weak to ${a.weak}.` : 'Tap any other creature to copy it.'; }
@@ -169,8 +169,8 @@ function planScreen() {
   if (!mine.some(c => c.uid === G.sel)) G.sel = mine[0].uid;
   const c = E.get(s, G.sel), o = ord(c.uid), mv = o.move && MOVES[o.move.id];
   const ownMarks = {}, foeMarks = {}, ghosts = {};
-  for (const a of mine) { const x = G.orders[p][a.uid]; if (x?.step != null && !x.switchTo) ghosts[x.step] = a.id; if (x?.switchTo) ghosts[a.pos] = E.get(s, x.switchTo).id; }
-  const steps = o.switchTo ? [] : E.stepOptions(s, c, allyOrder(c));
+  for (const a of mine) { const x = G.orders[p][a.uid]; if (x?.step != null && !x.switchTo) ghosts[x.step] = a.id; if (x?.switchTo) ghosts[x.step ?? a.pos] = E.get(s, x.switchTo).id; }
+  const steps = E.stepOptions(s, c, allyOrder(c));
   steps.forEach(q => { if (!E.at(s, p, q)) ownMarks[q] = { cls: o.step === q ? 'stepped' : 'canstep', label: 'can step here' }; });
   const paint = (x, cls) => {
     const m = x?.move && MOVES[x.move.id], t = x?.move?.target;
@@ -183,12 +183,12 @@ function planScreen() {
   if (ally) paint(G.orders[p][ally.uid], 'aim2');
   if (two) paint({ ...o, move: { id: mv.id, target: o.move[key === 'target' ? 'target2' : 'target'] } }, 'aim2');
   if (mv) paint({ ...o, move: { id: mv.id, target: o.move[key] } }, 'aim');
-  const summary = a => { const x = G.orders[p][a.uid] || {}; return x.switchTo ? `Switch to ${E.nameOf(E.get(s, x.switchTo))}` : [x.move && MOVES[x.move.id].name, x.step != null && 'step'].filter(Boolean).join(' and ') || 'No orders yet'; };
+  const summary = a => { const x = G.orders[p][a.uid] || {}; return x.switchTo ? `${x.step != null ? 'Step, then switch' : 'Switch'} to ${E.nameOf(E.get(s, x.switchTo))}` : [x.move && MOVES[x.move.id].name, x.step != null && 'step'].filter(Boolean).join(' and ') || 'No orders yet'; };
   const canSwap = ally && steps.includes(ally.pos);
   const res = E.reserve(s, p);
   const fx = fxList(s, c);
   const info = G.msg ? `<p class="err" role="alert">${G.msg}</p>`
-    : o.switchTo ? `<p>${E.nameOf(E.get(s, o.switchTo))} comes in on the same square. A switch takes the whole turn.</p>`
+    : o.switchTo ? `<p>${E.nameOf(E.get(s, o.switchTo))} comes in on ${o.step != null ? 'the square you step to' : 'this square'}.</p><p>${E.canStep(s, c) ? `${E.nameOf(c)} can step first, but cannot use a move this turn.` : `${E.nameOf(c)} cannot step or use a move this turn.`}</p>`
     : mv ? `${two ? `<div class="bodies">${[0, 1].map(i => `<button type="button" data-act="body" data-i="${i}" data-k="body-${i}" class="${(G.body === 1 ? 1 : 0) === i ? 'on' : ''}" aria-pressed="${(G.body === 1 ? 1 : 0) === i}">Body ${i + 1}${o.move[i ? 'target2' : 'target'] ? ', aimed' : ''}</button>`).join('')}</div>` : ''}<p class="do">${aimHint(mv, o.move[key], c)}</p>${previewLines(c, mv)}<p>${mv.melee ? 'Melee. ' : ''}${mv.text}<span class="short"> ${cdText(mv)}.</span></p>`
     : `<p class="do">Pick a move${E.canStep(s, c) ? ', then tap a dashed square if you want to step.' : `. ${E.nameOf(c)} cannot step this turn.`}</p>${fx.length ? `<p class="fxs">${fx.map(k => `<span>${E.FX_TEXT[k].name}: ${E.FX_TEXT[k].text}</span>`).join('')}</p>` : ''}`;
   return `<div class="battle plan side-${p}"><div class="field">${board(s, p, { ownMarks, foeMarks, ghosts, sel: c.uid })}</div>
@@ -320,8 +320,8 @@ function infoDialog(uid) {
 }
 const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <p>Each player brings 4 creatures: 2 on the grid and 2 in reserve. Knock out all 4 enemies to win.</p>
-  <h3>Each turn</h3><p>Both players give orders in secret. Each creature can step one square and use one move, or it can switch with a reserve.</p>
-  <ol><li>Switches happen first. The reserve arrives on the same square.</li><li>Moves marked "Goes first" happen next.</li><li>Creatures step.</li><li>All other moves happen, fastest creature first.</li><li>Burns and burning squares deal damage.</li></ol>
+  <h3>Each turn</h3><p>Both players give orders in secret. Each creature can step one square, then either use one move or switch with a reserve.</p>
+  <ol><li>Moves marked "Goes first" happen first.</li><li>Creatures step.</li><li>Switches happen. The reserve arrives on the square its teammate just stepped to.</li><li>All other moves happen, fastest creature first.</li><li>Burns and burning squares deal damage.</li></ol>
   <h3>Charges</h3><p>Each move can only be used a set number of times per match, shown under its shape. Strong moves and healing get fewer. Charges never come back.</p>
   <p>When a creature has no charges left on any of its 4 moves, all it can do is <b>Suffer</b>: ${RULES.sufferDamage} damage to a row, the same for every creature, at a cost of ${RULES.sufferCost * 100}% of its max HP each time. It can still step or switch.</p>
   <h3>Aiming</h3><p>Attacks hit squares, not creatures. If nobody is standing there when the move lands, it misses.</p>
@@ -381,7 +381,6 @@ function aimOne(q, key) {
   if (mv.pattern === 'maze') {
     const cur = t?.tiles || [];
     if (cur.includes(q)) { const left = cur.filter(x => x !== q); o.move.target = left.length ? { tiles: left } : null; }
-    else if (!E.canBlock(s, 1 - G.p, q, cur.length < 2 ? cur : [])) G.msg = foe ? 'Maze needs an open square.' : 'Blocking that square would leave an enemy no way out.';
     else o.move.target = { tiles: cur.length < 2 ? [...cur, q] : [q] };
     return;
   }
@@ -440,7 +439,6 @@ const actions = {
     if (here && here.uid !== G.sel && cur && MOVES[cur.id].pattern === 'copy') { cur.target = { uid: here.uid }; return; }
     if (here) { if (here.uid !== G.sel) G.body = 0; G.sel = here.uid; return; }
     const c = E.get(G.state, G.sel), o = ord(c.uid);
-    if (o.switchTo) return;
     if (o.step === q) o.step = null;
     else if (E.stepOptions(G.state, c, allyOrder(c)).includes(q)) o.step = q;
   },
@@ -452,7 +450,7 @@ const actions = {
     o.move = { id: d.id, target: opts?.length === 1 ? { tiles: opts[0] } : null };
   },
   swap() { const c = E.get(G.state, G.sel), o = ord(c.uid), q = allyOf(c).pos; o.step = o.step === q ? null : q; },
-  switch(d) { const o = ord(G.sel); o.switchTo = o.switchTo === d.uid ? null : d.uid; if (o.switchTo) { o.step = null; o.move = null; } },
+  switch(d) { const o = ord(G.sel); o.switchTo = o.switchTo === d.uid ? null : d.uid; if (o.switchTo) o.move = null; },
   lock() {
     const err = E.ordersError(G.state, G.p, cleaned(G.p));
     if (err) { G.msg = err; return; }

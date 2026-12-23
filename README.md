@@ -29,13 +29,15 @@ On Render, create a Static Site with `public` as the publish directory, or a Web
 ## Rules
 
 - Teams have 4 creatures costing 14 points or less, with 4 moves each. 2 start on the grid and 2 in reserve.
-- Each turn, each active creature can step one square and use one move, or switch instead.
-- Order: switches, moves that go first, steps, all other moves by Speed, then burns and burning squares.
+- Each turn, each active creature can step one square, then use one move or switch with a reserve.
+- Order: moves that go first, steps, switches, all other moves by Speed, then burns and burning squares.
 - Attacks hit squares, not creatures. Melee reaches the back row only when the front row is empty.
 - Damage = power x (user's element stat / target's Defense) x affinity (weak 1.5, resist 0.5).
 
 Rules the original design left open, and what the prototype does:
 
+- A reserve arrives on the square its teammate just stepped to. Gatekeeper checks the lane at that moment.
+- Maze can target any 2 enemy squares and blocks them next turn only. A square with a creature on it when Maze lands stays open. It can seal a creature in.
 - Switching out clears every effect. Cooldowns keep running.
 - A replacement for a knocked-out creature enters on the same square.
 - Bright light and darkness last 3 turns. Light moves do 25% more when the user or target is in bright light; Dark moves do the same in darkness. They replace each other.
