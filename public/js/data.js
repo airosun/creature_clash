@@ -1,14 +1,14 @@
 // All balance numbers live here. Change a value, reload, and play.
 // Lanes are 0 to 4, left to right on screen for both sides, so your lane 2 faces their lane 2.
 
-// beats: does extra damage to that type and takes less from it. synergy: joint attacks with that type get stronger.
+// beats: does extra damage to that type and takes less from it.
 export const TYPES = {
-  Water: { beats: 'Fire', synergy: 'Light' },
-  Fire: { beats: 'Dark', synergy: 'Sky' },
-  Dark: { beats: 'Light', synergy: 'Earth' },
-  Light: { beats: 'Sky', synergy: 'Water' },
-  Sky: { beats: 'Earth', synergy: 'Fire' },
-  Earth: { beats: 'Water', synergy: 'Dark' },
+  Water: { beats: 'Fire' },
+  Fire: { beats: 'Dark' },
+  Dark: { beats: 'Light' },
+  Light: { beats: 'Sky' },
+  Sky: { beats: 'Earth' },
+  Earth: { beats: 'Water' },
 };
 for (const [k, t] of Object.entries(TYPES)) { t.id = k; t.weakTo = Object.keys(TYPES).find(x => TYPES[x].beats === k); }
 export const TYPE_NAMES = Object.keys(TYPES);
@@ -30,11 +30,11 @@ export const RULES = {
   duskRound: 20, dusk: 0.10,          // in duels, damage grows by this much each round after round 20
 
   // joint attacks
-  joint: 1.1, partner: 0.8, synergy: 1.25, firestormSplash: 0.3, tideHeal: 0.35, graveBreak: 1,
+  joint: 1.1, partner: 0.8,            // each partner adds 10% to everyone; see joint.js for the attacks
   // ground
   fire: 20, ice: 12, iceGain: 0.5, puddle: 1.25, glow: 1.25,
   // effects
-  burn: 14, shock: 15, defDown: 0.8, weaken: 0.8, blind: 0.8, guard: 1.4, snow: 0.7, aloft: 0.7,
+  burn: 14, shock: 15, defDown: 0.8, weaken: 0.8, blind: 0.8, steam: 0.30, veil: 0.25, guard: 1.4, snow: 0.7, aloft: 0.7,
   // abilities
   hoardStep: 0.10, hoardMax: 3, gatekeeper: 0.08, rebirth: 0.25, treasureGuard: 0.8, hydraStep: 0.10,
   storm: 20, riddle: 20, straight: 1.25, slant: 0.85, unseen: 0.5,
@@ -49,7 +49,7 @@ const mv = (name, power, aim, cd, text, extra = {}) => ({ name, power, aim, cd, 
 const c = (name, type, arrows, weak, brk, [hp, pa, sa, pd, sd], ability, basic, skill, special) => ({ name, type, arrows, weak, brk, hp, pa, sa, pd, sd, ability: { name: ability[0], text: ability[1] }, basic, skill, special });
 
 export const CREATURES = {
-  dragon: c('Dragon', 'Fire', [L, F], 'right', 4, [335, 110, 118, 112, 97],
+  dragon: c('Dragon', 'Fire', [L, F], 'right', 4, [330, 110, 116, 111, 96],
     ['Hoard', 'Does 10% more damage for each turn in a row it stays in the same lane, up to 30%.'],
     { name: 'Fire Breath' },
     mv('Fire Ball', 48, 'wide', 3, 'The lanes hit burn for 2 turns.', { ground: ['fire', 2] }),
@@ -84,7 +84,7 @@ export const CREATURES = {
     { name: 'Viper Hiss' },
     mv('Confuse', 42, 'wide', 3, 'Blinds creatures hit for 2 turns.', { inflict: [['blind', 2]] }),
     mv('Petrify', 88, 'pick', 4, 'The creature hit turns to stone and cannot act next turn.', { inflict: [['stone', 1]] })),
-  unicorn: c('Unicorn', 'Light', [L, F], 'left', 2, [310, 75, 129, 88, 119],
+  unicorn: c('Unicorn', 'Light', [L, F], 'left', 2, [320, 75, 132, 90, 120],
     ['Purifying Horn', 'At the end of your turn, removes one harmful effect from each ally beside it.'],
     { name: 'Light Ray' },
     mv('Healing Glow', 0, 'near', 3, 'Heals itself and allies in the lanes beside it by 20% of their max HP.', { heal: 0.20 }),
@@ -104,7 +104,7 @@ export const CREATURES = {
     { name: 'Sun Glare' },
     mv('Curse', 55, 'pick', 3, 'The creature hit cannot use its skill or special for 2 turns.', { inflict: [['curse', 2]] }),
     mv("Ra's Empowerment", 105, 'wide', 3, "Sphinx's lane fills with bright light for 3 turns.", { ownGround: ['light', 3] })),
-  cyclops: c('Cyclops', 'Earth', [F], 'right', 4, [365, 128, 50, 118, 72],
+  cyclops: c('Cyclops', 'Earth', [F], 'right', 4, [355, 126, 50, 116, 72],
     ['One Eye', 'Does 25% more damage straight ahead and 15% less at an angle.'],
     { name: 'Slam' },
     mv('Tackle', 80, 'front', 2, 'The creature hit cannot move next turn.', { inflict: [['rooted', 1]] }),
@@ -124,7 +124,7 @@ export const CREATURES = {
     { name: 'Fire Tails', hits: 3 },
     mv('Sparking Embers', 55, 'random3', 2, 'Burns creatures hit for 2 turns.', { inflict: [['burn', 2]] }),
     mv('Ignition', 60, 'all', 3, 'Sets 3 random enemy lanes on fire for 2 turns.', { igniteRandom: 3 })),
-  siren: c('Siren', 'Dark', [L, R], 'center', 3, [315, 55, 138, 90, 116],
+  siren: c('Siren', 'Dark', [L, R], 'center', 3, [330, 55, 141, 93, 118],
     ['Luring Song', 'After your side moves, the closest enemy that is not facing Siren is pulled one lane toward her, if that lane is open.'],
     { name: 'Shrill Note' },
     mv('Enhance', 0, 'near', 3, 'Siren and allies in the lanes beside her do 25% more damage for 2 turns.', { buff: ['might', 2, 0.25] }),
@@ -178,9 +178,3 @@ export const DIFFICULTY = {
   normal: { name: 'Normal', noise: 14, waves: [0.75, 0.88, 1] },
   hard: { name: 'Hard', noise: 0, waves: [0.9, 1.05, 1.25] },
 };
-export const SYNERGY = {
-  'Fire+Sky': { name: 'Firestorm', text: 'Burns the target, and 30% of the damage spreads to the lanes beside it.' },
-  'Light+Water': { name: 'Purifying Tide', text: 'Heals the attackers for 35% of the damage done.' },
-  'Dark+Earth': { name: 'Grave', text: 'Weakens the target for 2 turns and takes 1 extra from its break bar on a weak spot.' },
-};
-export const synergyOf = (a, b2) => SYNERGY[[a, b2].sort().join('+')] || null;

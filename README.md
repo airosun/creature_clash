@@ -23,12 +23,13 @@ CPU battle, waves with a boss, boss rush, online rooms with a 4-letter code, two
 - Basic attacks follow the creature's arrows. Each creature also has a skill and a special with cooldowns. The special charges from landing attacks, being hit and some skills.
 - Creatures have physical and special attack and defense, and attack with the higher attack.
 - Hitting the weak spot (left, center or right) drains the break bar. A broken creature takes 30% more damage and misses its next turn.
-- A creature can join an ally's lane for a joint attack. Everyone uses the leader's arrows and preferred attack. Synergy types make it stronger and combine both types.
-- Water beats Fire beats Dark beats Light beats Sky beats Earth beats Water. Synergy: Fire and Sky, Water and Light, Dark and Earth.
+- A creature can join an ally's lane for a joint attack. Everyone uses the leader's arrows and preferred attack. A pair attacks with the leader's type and gets an effect from the partner's type. Three different types make a trio attack that uses its best type against the target.
+- Water beats Fire beats Dark beats Light beats Sky beats Earth beats Water.
 
 ## Where things are
 
 - `public/js/data.js` has every number: types, creatures, moves, bosses and rules. Start here to rebalance.
+- `public/js/joint.js` has every joint attack, 36 pairs and 20 trios.
 - `public/js/engine.js` has the rules. The browser and the server both use it.
 - `public/js/bot.js` is the CPU.
 - `public/js/ui.js`, `anim.js` and `style.css` draw the game.

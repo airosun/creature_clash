@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../public/js/engine.js';
 import { CREATURES, BOSSES, TYPES, RULES as R } from '../public/js/data.js';
+import { PAIRS, TRIOS, comboOf, comboText } from '../public/js/joint.js';
 import { botOrders, randomTeam } from '../public/js/bot.js';
 
 // lay('dragon@2', 'kraken@2 yeti@0'): side 0 to act. Fills are parked creatures with no HP so they stay out of the way.
@@ -20,8 +21,8 @@ const u = (r, uid) => E.get(r.state || r, uid);
 const noCrit = s => { for (let i = 0; i < 400; i++) { s.rng = i * 7919; const r = E.resolveTurn(s, { act: s.testAct, ...(s.testMore || {}) }); if (r.error || !r.events.some(e => e.dmg.some(d => d.crit))) return r; } };
 const hit = (s, act, more) => { s.testAct = act; s.testMore = more; const r = noCrit(s); delete s.testAct; assert.equal(r.error, undefined, r.error); return r; };
 
-test('every type has one strength, one weakness and one synergy partner', () => {
-  for (const t of Object.values(TYPES)) { assert.ok(TYPES[t.beats]); assert.equal(TYPES[t.weakTo].beats, t.id); assert.equal(TYPES[t.synergy].synergy, t.id); assert.notEqual(t.synergy, t.beats); assert.notEqual(t.synergy, t.weakTo); }
+test('every type has one strength, and one weakness', () => {
+  for (const t of Object.values(TYPES)) { assert.ok(TYPES[t.beats]); assert.equal(TYPES[t.weakTo].beats, t.id); }
   assert.equal(E.typeMult(['Water'], 'Fire'), R.weak); assert.equal(E.typeMult(['Fire'], 'Water'), R.resist); assert.equal(E.typeMult(['Fire'], 'Sky'), 1);
   assert.equal(E.typeMult(['Fire', 'Sky'], 'Water'), 1, 'two types use the better matchup');
 });
@@ -64,17 +65,44 @@ test('specials need a full charge, spend it, and both skills and specials have c
 test('joint attacks use the leader\'s arrows and its preferred attack for everyone', () => {
   const s = lay('minotaur@2 dragon@0', 'yeti@2 kraken@1'), place = { a1: { lane: 2, lead: 'a0' } };
   const m = E.afterMoves(s, 0, { place }), hits = E.jointHits(m, u(m, 'a0'));
-  assert.deepEqual(hits.map(h => h.opt.stat), ['p', 'p'], 'Dragon would use special attack alone'); assert.equal(hits[1].opt.types[0], 'Fire');
+  assert.deepEqual(hits.map(h => h.opt.stat), ['p', 'p'], 'Dragon would use special attack alone'); assert.deepEqual(hits.map(h => h.opt.types), [['Earth'], ['Earth']], 'both strike with the leader\'s type');
   const r = hit(s, { a0: { kind: 'basic' } }, { place }); assert.ok(u(r, 'b0').hp < u(r, 'b0').max); assert.equal(u(r, 'b1').hp, u(r, 'b1').max);
   assert.equal(r.events.find(e => e.joint).joint.length, 2);
 });
-test('synergy joint attacks hit harder with both types and add their own effect', () => {
-  const place = { a1: { lane: 2, lead: 'a0' } };
-  let s = lay('phoenix@2 thunderbird@0', 'medusa@2 yeti@1'), m = E.afterMoves(s, 0, { place }), h = E.jointHits(m, u(m, 'a0'));
-  assert.deepEqual(h[1].opt.types, ['Fire', 'Sky']); assert.ok(Math.abs(h[0].opt.mult - R.joint * R.synergy) < 1e-9);
-  let r = hit(s, { a0: { kind: 'basic' } }, { place }); assert.equal(r.events.find(e => e.joint).syn, 'Firestorm'); assert.ok(u(r, 'b0').fx.burn); assert.ok(u(r, 'b1').hp < u(r, 'b1').max, 'spreads to the next lane');
-  s = lay('unicorn@2 yeti@0', 'griffin@2'); u(s, 'a0').hp = 100; r = hit(s, { a0: { kind: 'basic' } }, { place }); assert.ok(u(r, 'a0').hp > 100);
-  s = lay('minotaur@2 medusa@0', 'yeti@2'); r = hit(s, { a0: { kind: 'basic' } }, { place }); assert.ok(u(r, 'b0').fx.weaken); assert.equal(u(r, 'b0').broken, true, '3 break bar: leader, partner and Grave');
+test('every pair and trio has its own attack, and only pairs depend on the leader', () => {
+  const names = Object.keys(TYPES), seen = new Set();
+  for (const a of names) for (const b of names) { const x = comboOf([a, b]); assert.equal(x.types[0], a); assert.ok(comboText(x).length > 10); seen.add(x.name); }
+  assert.equal(seen.size, 36);
+  for (const a of names) for (const b of names) for (const c of names) if (new Set([a, b, c]).size === 3) { const x = comboOf([a, b, c]); assert.ok(x.trio && comboText(x).length > 10); assert.equal(x.name, comboOf([c, a, b]).name); seen.add(x.name); }
+  assert.equal(seen.size, 56); assert.equal(comboOf(['Fire', 'Water', 'Water']).name, 'Steam Burst'); assert.equal(comboOf(['Fire', 'Fire', 'Water']).name, 'Steam Burst'); assert.equal(comboOf(['Fire', 'Fire', 'Fire']).name, 'Inferno');
+  assert.ok(!/undefined|NaN/.test([...Object.values(PAIRS).flatMap(Object.values), ...Object.values(TRIOS)].map(comboText).join()));
+});
+test('a trio strikes with its best type, or the leader\'s when none does better', () => {
+  const x = comboOf(['Fire', 'Water', 'Sky']); assert.equal(E.jointType(x, 'Fire'), 'Water'); assert.equal(E.jointType(x, 'Sky'), 'Fire'); assert.equal(E.jointType(x, 'Water'), 'Water', 'Fire is resisted, so a neutral type is better');
+  assert.equal(E.jointType(comboOf(['Fire', 'Water']), 'Fire'), 'Fire', 'pairs keep the leader\'s type');
+});
+const pairUp = { a1: { lane: 2, lead: 'a0' } }, all3 = { a1: { lane: 2, lead: 'a0' }, a2: { lane: 2, lead: 'a0' } }, B = { a0: { kind: 'basic' } };
+test('joint attack effects happen', () => {
+  let r = hit(lay('phoenix@2 hydra@0', 'cerberus@2'), B, { place: pairUp }); assert.equal(r.events.find(e => e.joint).combo, 'Steam Burst'); assert.equal(u(r, 'b0').fx.steam.left, 2);
+  r = hit(lay('yeti@2 phoenix@0', 'cerberus@2'), B, { place: pairUp }); assert.equal(r.events.find(e => e.joint).combo, 'Scald'); assert.equal(u(r, 'b0').fx.burn.left, 3); assert.equal(u(r, 'b0').fx.steam, undefined);
+  r = hit(lay('phoenix@2 thunderbird@0', 'medusa@2 yeti@1'), B, { place: pairUp }); assert.ok(u(r, 'b1').hp < u(r, 'b1').max, 'Firestorm spreads');
+  let s = lay('yeti@2 unicorn@0', 'griffin@2'); u(s, 'a0').hp = 100; r = hit(s, B, { place: pairUp }); assert.ok(u(r, 'a0').hp > 100, 'Purifying Tide heals');
+  s = lay('unicorn@2 hydra@0', 'dragon@2'); u(s, 'a0').fx.burn = { left: 3 }; r = hit(s, B, { place: pairUp }); assert.equal(u(r, 'a0').fx.burn, undefined, 'Rainbow cleanses');
+  r = hit(lay('minotaur@2 unicorn@0', 'dragon@2'), B, { place: pairUp }); assert.ok(u(r, 'a0').fx.guard && u(r, 'a1').fx.guard);
+  s = lay('sphinx@2 siren@0', 'dragon@2'); r = hit(s, B, { place: pairUp }); assert.ok(u(r, 'b0').fx.curse);
+  r = hit(lay('cyclops@2 phoenix@0', 'dragon@2'), B, { place: pairUp }); assert.ok([1, 2, 3].every(l => r.state.tiles[1][l].fire), 'Eruption reaches the lanes beside');
+  s = lay('medusa@2 yeti@0', 'dragon@2'); u(s, 'b0').charge = 80; r = hit(s, B, { place: pairUp }); assert.equal(u(r, 'b0').charge, 80 - 25 + R.hurtGain);
+  s = lay('griffin@1 thunderbird@0', 'dragon@2'); u(s, 'a0').cd.skill = 3; r = hit(s, B, { place: { a1: { lane: 1, lead: 'a0' } } }); assert.equal(u(r, 'a0').cd.skill, 1, 'Jet Stream takes one, the turn takes one');
+  s = lay('minotaur@2 golem@0', 'yeti@2'); s.units.find(x => x.uid === 'b0').lane = 3; s.units.find(x => x.uid === 'a0').lane = 3; u(s, 'b0').fx = {}; r = hit(s, B, { place: { a1: { lane: 3, lead: 'a0' } } }); assert.ok(u(r, 'b0').broken, 'Earthquake takes 2 extra from a 3-stud bar');
+});
+test('trio attacks land with all three and use the best type', () => {
+  const r = hit(lay('phoenix@2 hydra@0 thunderbird@4', 'dragon@2'), B, { place: all3 }), e = r.events.find(x => x.joint); assert.equal(e.combo, 'Boiling Tempest'); assert.equal(e.type, 'Water'); assert.equal(e.dmg[0].mult, R.weak); assert.equal(e.joint.length, 3);
+});
+test('covered attackers and veiled targets cause misses, about as often as stated', () => {
+  let miss = 0; const n = 3000;
+  for (let i = 0; i < n; i++) { const s = lay('minotaur@2', 'dragon@2', i * 7919 + 3); u(s, 'a0').fx.steam = { left: 2 }; const r = E.resolveTurn(s, { act: B }); if (u(r, 'b0').hp === u(r, 'b0').max) { miss++; assert.match(r.events[0].text, /misses/); assert.equal(u(r, 'b0').brk, 4); } }
+  assert.ok(Math.abs(miss / n - R.steam) < 0.03, `${miss / n}`);
+  miss = 0; for (let i = 0; i < n; i++) { const s = lay('minotaur@2', 'dragon@2', i * 7919 + 3); u(s, 'b0').fx.veil = { left: 2 }; if (u(E.resolveTurn(s, { act: B }), 'b0').hp === CREATURES.dragon.hp) miss++; } assert.ok(Math.abs(miss / n - R.veil) < 0.03);
 });
 test('joining rules: arrows limit partners, and joined creatures only use basic attacks', () => {
   const s = lay('minotaur@2 dragon@0 cerberus@4', 'yeti@2');

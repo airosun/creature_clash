@@ -1,14 +1,17 @@
 // The rules of the lane game. No drawing, no timers: takes a battle and orders, returns a new battle and what happened.
 // Runs in the browser and on the server. In event text, @uid stands for a creature and #side for a player.
-import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, DIFFICULTY, synergyOf } from './data.js';
+import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, DIFFICULTY } from './data.js';
+import { comboOf } from './joint.js';
 
-export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm'];
+export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam'];
+const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'twin', 'veil'];
 export const FX_TEXT = {
   burn: ['Burn', `${R.burn} damage at the end of its turn`], shock: ['Shock', `${R.shock} damage when it acts`],
   rooted: ['Held', 'Cannot change lanes'], blind: ['Blind', '20% less damage, no critical hits, and cannot find weak spots'],
   defDown: ['Defense down', '20% less physical and special defense'], weaken: ['Weakened', 'Does 20% less damage'],
   curse: ['Curse', 'Cannot use its skill or special'], stone: ['Turned to stone', 'Cannot act or move'],
   charm: ['Charm', 'Does 20% less damage and cannot hurt Siren'],
+  steam: ['Obscured', 'Each attack has a 30% chance to miss'], veil: ['Veiled', 'Attacks on it have a 25% chance to miss'],
   might: ['Strengthened', 'Does more damage'], snow: ['Snow Shield', 'Takes 30% less damage'], guard: ['Harden', '40% more physical and special defense'],
   aloft: ['Ascended', 'Takes 30% less damage and ignores ground effects'], twin: ['Two bodies', 'Strikes twice and takes 30% less damage'],
   unseen: ['Rarely Seen', 'Takes half damage'], clay: ['Living Clay', 'Ignores the next harmful effect'],
@@ -99,10 +102,11 @@ export const sideOfHit = (from, to) => (from < to ? 'left' : from > to ? 'right'
 const tile = (s, u) => s.tiles[u.owner][u.lane];
 const grounded = u => !has(u, 'aloft') && !dataOf(u).boss;
 // Damage without luck, so the screen can show it before you commit.
-export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = statOf(a), mult = 1 } = {}) {
+export function damageOf(s, a, d, power, { types = [dataOf(a).type], stat = statOf(a), mult = 1, pierce = 0 } = {}) {
   const A = dataOf(a), D = dataOf(d);
   if (has(a, 'charm') && d.id === 'siren') return 0;
   let atk = stat === 'p' ? A.pa : A.sa, def = stat === 'p' ? D.pd : D.sd;
+  def *= 1 - pierce;
   if (has(d, 'guard')) def *= R.guard;
   if (has(d, 'defDown')) def *= R.defDown;
   let m = mult * typeMult(types, D.type) * a.pow;
@@ -162,13 +166,15 @@ export function victims(s, side, from, lanes) {
   return out;
 }
 export const jointOf = (s, lead) => {
-  const ps = partners(s, lead).filter(canAct), syn = ps.map(p => synergyOf(dataOf(lead).type, dataOf(p).type)).find(Boolean) || null;
-  return { members: [lead, ...ps], syn, mate: ps.find(p => synergyOf(dataOf(lead).type, dataOf(p).type)) };
+  const members = [lead, ...partners(s, lead).filter(canAct)];
+  return { members, combo: members.length > 1 ? comboOf(members.map(u => dataOf(u).type)) : null };
 };
+// A pair always attacks with the leader's type. A trio uses whichever of its types does best, or the leader's if none does better.
+export const jointType = (combo, target) => (combo?.trio && target ? combo.types.reduce((best, t) => (typeMult([t], target) > typeMult([best], target) ? t : best)) : combo?.types[0]);
 // Every member of a joint attack uses the leader's arrows and the leader's preferred kind of attack.
-export function jointHits(s, lead) {
-  const { members, syn, mate } = jointOf(s, lead), base = moveOf(lead, 'basic').power;
-  return members.map(u => ({ u, power: base * (u === lead ? 1 : R.partner), opt: { stat: statOf(lead), types: syn && (u === lead || u === mate) ? [dataOf(lead).type, dataOf(mate).type] : [dataOf(u).type], mult: R.joint ** (members.length - 1) * (syn ? R.synergy : 1) } }));
+export function jointHits(s, lead, target = null) {
+  const { members, combo } = jointOf(s, lead), base = moveOf(lead, 'basic').power, type = jointType(combo, target && dataOf(target).type) || dataOf(lead).type;
+  return members.map(u => ({ u, power: base * (u === lead ? 1 : R.partner), opt: { stat: statOf(lead), types: [type], pierce: combo?.pierce || 0, mult: R.joint ** (members.length - 1) * (combo?.mult || 1) } }));
 }
 export function readyError(s, u, kind) {
   if (kind === 'basic') return null;
@@ -353,39 +359,54 @@ function setGround(s, side, lane, kind, turns, { hell = false, own = false } = {
 }
 
 // hits: [{ by, power, opt, v: { u, dir } }]. One event, whatever the number of attackers.
-function strike(T, lead, hits, base, { brk = 0, inflict = [], syn = null, attackers = [lead] } = {}) {
-  const { s, ev } = T, kos = [], by = new Map();
+function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, attackers = [lead] } = {}) {
+  const { s, ev } = T, kos = [], by = new Map(), foe = 1 - lead.owner;
   for (const h of hits) {
     const { u } = h.v; if (u.ko) continue;
     let n = damageOf(s, h.by, u, h.power, h.opt);
-    const crit = n > 0 && !has(h.by, 'blind') && !s.dry && rnd(s) < R.crit; if (crit) n = Math.round(n * R.critMult);
-    const row = by.get(u) || { uid: u.uid, amount: 0, mult: typeMult(h.opt?.types || [dataOf(h.by).type], dataOf(u).type), crit: false, spot: false, broke: false, dir: h.v.dir };
+    const mult = typeMult(h.opt?.types || [dataOf(h.by).type], dataOf(u).type);
+    const row = by.get(u) || { uid: u.uid, amount: 0, mult, crit: false, spot: false, broke: false, missed: 0, dir: h.v.dir };
+    by.set(u, row);
+    const slip = 1 - (has(h.by, 'steam') ? 1 - R.steam : 1) * (has(u, 'veil') ? 1 - R.veil : 1);
+    if (slip && !s.dry && rnd(s) < slip) { row.missed++; continue; }
+    const crit = n > 0 && !has(h.by, 'blind') && !s.dry && rnd(s) < R.crit + (combo?.crit || 0); if (crit) n = Math.round(n * R.critMult);
     if (n > 0 && h.v.dir === dataOf(u).weak && !has(h.by, 'blind') && !u.broken) {
-      row.spot = true; u.brk = Math.max(0, u.brk - 1 - (h.by === lead ? brk + (syn?.name === 'Grave' ? R.graveBreak : 0) : 0));
+      u.brk = Math.max(0, u.brk - 1 - (row.spot ? 0 : brk + (combo?.brk || 0))); row.spot = true;
       if (!u.brk) { u.broken = true; row.broke = true; h.by.st.broke++; if (dataOf(u).boss && s.intent?.charge) { row.cancel = !!s.intent.wound; s.intent = null; u.winding = false; } }
     }
-    row.amount += hurt(T, u, n, h.by, kos); row.crit ||= crit; row.mult = Math.max(row.mult, typeMult(h.opt?.types || [dataOf(h.by).type], dataOf(u).type));
-    by.set(u, row);
+    row.amount += hurt(T, u, n, h.by, kos); row.crit ||= crit; row.mult = Math.max(row.mult, mult);
   }
   const rows = [...by.values()].filter(r => r.amount || r.spot), notes = [];
+  if (combo && rows.length) jointEffects(T, lead, combo, by, rows, attackers, kos);
   for (const [u, r] of by) {
     if (r.amount) gain(s, u, R.hurtGain);
     if (u.ko || !r.amount) continue;
-    for (const [name, turns] of inflict) addFx(u, name, turns);
-    if (syn?.name === 'Firestorm') addFx(u, 'burn', 2); if (syn?.name === 'Grave') addFx(u, 'weaken', 2);
+    if (combo?.strip) for (const k of HELPFUL) delete u.fx[k];
+    if (combo?.drain && !dataOf(u).boss) u.charge = Math.max(0, u.charge - combo.drain);
+    for (const [name, turns] of [...inflict, ...(combo?.inflict || [])]) addFx(u, name, turns);
   }
   if (rows.length) for (const a of attackers) gain(s, a, R.hitGain + Math.min(2, rows.length - 1) * R.extraGain);
-  const total = rows.reduce((n, r) => n + r.amount, 0);
-  if (syn?.name === 'Purifying Tide' && total) for (const a of attackers) heal(a, total * R.tideHeal / attackers.length, a);
-  if (syn?.name === 'Firestorm' && rows.length) {
-    const hit = new Set(by.keys()), main = Math.max(...rows.map(r => r.amount));
-    for (const v of [...by.keys()]) for (const l of [v.lane - 1, v.lane + 1]) if (!dataOf(v).boss) for (const n of inLane(s, 1 - lead.owner, l)) if (!hit.has(n) && !n.ko) { hit.add(n); rows.push({ uid: n.uid, amount: hurt(T, n, Math.round(main * R.firestormSplash), lead, kos), mult: 1, splash: true }); }
-  }
-  const list = rows.map(r => `@${r.uid} takes ${r.amount}${r.crit ? ', a critical hit' : ''}`);
+  const list = rows.map(r => `@${r.uid} takes ${r.amount}${r.crit ? ', a critical hit' : ''}`), missed = [...by.values()].filter(r => !r.amount && r.missed);
+  if (missed.length) list.push(...missed.map(r => `It misses @${r.uid}`));
   for (const r of rows) if (r.broke) notes.push(`@${r.uid} is broken${r.cancel ? ' and its attack is cancelled' : ''}.`);
-  ev({ ...base, kind: 'hit', text: `${base.text} ${rows.length ? list.join('. ') + '.' : 'It hits nobody.'}${notes.length ? ' ' + notes.join(' ') : ''}`, dmg: rows });
+  ev({ ...base, kind: 'hit', text: `${base.text} ${list.length ? list.join('. ') + '.' : 'It hits nobody.'}${notes.length ? ' ' + notes.join(' ') : ''}`, dmg: [...rows, ...missed] });
   settle(T, kos);
   return rows;
+}
+// The part of a joint attack that depends on the damage done: spreading, healing and boosts for the attackers.
+function jointEffects(T, lead, combo, by, rows, attackers, kos) {
+  const { s } = T, foe = 1 - lead.owner, hit = new Set(by.keys()), main = Math.max(...rows.map(r => r.amount)), total = rows.reduce((n, r) => n + r.amount, 0);
+  const extra = (u, share) => { hit.add(u); rows.push({ uid: u.uid, amount: hurt(T, u, Math.round(main * share), lead, kos), mult: 1, splash: true }); };
+  if (combo.splash) for (const v of [...by.keys()]) if (!dataOf(v).boss) for (const l of [v.lane - 1, v.lane + 1]) for (const n of inLane(s, foe, l)) if (!hit.has(n) && !n.ko) extra(n, combo.splash);
+  if (combo.bounce) { const left = active(s, foe).filter(u => !hit.has(u)); if (left.length) extra(left.sort((a, b) => a.hp - b.hp)[0], combo.bounce); }
+  for (const a of attackers) {
+    if (combo.heal) heal(a, total * combo.heal / attackers.length, a);
+    if (combo.cleanse) for (const k of HARMFUL) delete a.fx[k];
+    if (combo.gain) gain(s, a, combo.gain);
+    if (combo.hasten) for (const k of ['skill', 'special']) a.cd[k] = Math.max(0, a.cd[k] - combo.hasten);
+    for (const b of [combo.buff, combo.buff2]) if (b) addFx(a, b[0], b[1], { fresh: true, ...(b[2] ? { val: b[2] } : {}) });
+  }
+  if (combo.healAll) for (const a of active(s, lead.owner)) heal(a, a.max * combo.healAll, lead);
 }
 
 function acted(T, u, attacked) {
@@ -408,11 +429,16 @@ function dragUnder(T, u, rows) {
 }
 
 function jointAttack(T, lead) {
-  const { s, side, foe } = T, { members, syn } = jointOf(s, lead), hits = jointHits(s, lead), lanes = aimLanes(lead, moveOf(lead, 'basic'));
-  const vs = victims(s, foe, lead.lane, lanes);
-  const names = members.map(u => `@${u.uid}`);
-  const text = `${names.slice(0, -1).join(', ')} and ${names.at(-1)} attack together${syn ? `. ${syn.name}!` : '.'}`;
-  const rows = strike(T, lead, hits.flatMap(h => vs.map(v => ({ by: h.u, power: h.power, opt: h.opt, v }))), { text, actor: lead.uid, joint: members.map(u => u.uid), syn: syn?.name || null, types: [...new Set(members.map(u => dataOf(u).type))], tiles: lanes.map(l => ({ side: foe, lane: l })), from: lead.lane }, { syn, attackers: members });
+  const { s, side, foe, ev } = T, { members, combo } = jointOf(s, lead), lanes = aimLanes(lead, moveOf(lead, 'basic'));
+  const vs = victims(s, foe, lead.lane, lanes), names = members.map(u => `@${u.uid}`);
+  const text = `${names.slice(0, -1).join(', ')} and ${names.at(-1)} use ${combo.name}.`;
+  const used = jointType(combo, vs[0] && dataOf(vs[0].u).type);
+  const rows = strike(T, lead, vs.flatMap(v => jointHits(s, lead, v.u).map(h => ({ by: h.u, power: h.power, opt: h.opt, v }))), { text, actor: lead.uid, joint: members.map(u => u.uid), combo: combo.name, type: used, types: [used, ...combo.types.filter(t => t !== used)], tiles: lanes.map(l => ({ side: foe, lane: l })), from: lead.lane }, { combo, attackers: members });
+  if (combo.ground) {
+    const over = [...new Set(lanes.flatMap(l => (combo.spread ? [l - 1, l, l + 1] : [l])).filter(inField))].sort();
+    for (const l of over) setGround(s, foe, l, combo.ground[0], combo.ground[1], { hell: combo.hell });
+    ev({ kind: 'ground', text: groundText(combo.ground[0], combo), tiles: over.map(l => ({ side: foe, lane: l })), type: { fire: 'Fire', puddle: 'Water', light: 'Light', dark: 'Dark' }[combo.ground[0]] });
+  }
   foxfire(T, lead, lanes, rows); dragUnder(T, lead, rows);
   for (const u of members) acted(T, u, true);
 }
@@ -439,7 +465,7 @@ function useMove(T, u, a) {
   else dragUnder(T, u, rows);
   foxfire(T, u, lanes, rows); acted(T, u, true);
 }
-const groundText = (k, mv) => ({ fire: mv.hell ? 'The lanes burn with hell fire.' : 'The lanes catch fire.', ice: 'The lanes ice over.', puddle: 'Puddles form in the lanes.', light: 'Bright light fills the lane.', dark: 'Darkness fills the lane.' }[k]);
+const groundText = (k, mv) => ({ fire: mv.hell ? 'The lanes burn with hell fire.' : 'The lanes catch fire.', ice: 'The lanes ice over.', puddle: 'Puddles flood the lanes.', light: 'Bright light fills the lanes.', dark: 'Darkness fills the lanes.' }[k]);
 
 function support(T, u, mv, target, base) {
   const { s, side, foe, ev } = T;

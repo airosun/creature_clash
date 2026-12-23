@@ -44,6 +44,15 @@ export function bestAct(s, u, lane = u.lane) {
   }
   return out.sort((a, b) => b.v - a.v)[0];
 }
+// Roughly what a joint attack's extra effect is worth, in HP.
+const FX_WORTH = { burn: 12, shock: 12, weaken: 11, blind: 14, steam: 16, defDown: 12, rooted: 8, curse: 10 };
+function comboValue(s, x, members, vs) {
+  let v = (x.gain || 0) * 0.4 * members.length + (x.hasten || 0) * 6 + (x.ground ? 8 : 0) + (x.buff ? 18 : 0) + (x.buff2 ? 14 : 0);
+  for (const { u } of vs) { for (const [k, n] of x.inflict || []) v += FX_WORTH[k] * (1 + (n - 1) * 0.6); v += Math.min(x.drain || 0, u.charge) * 0.5 + (x.strip && ['might', 'snow', 'guard', 'aloft', 'twin'].some(k => u.fx[k]) ? 15 : 0); }
+  if (x.heal) v += Math.min(60 * x.heal, members.reduce((n, a) => n + a.max - a.hp, 0));
+  if (x.healAll) v += E.active(s, members[0].owner).reduce((n, a) => n + Math.min(a.max * x.healAll, a.max - a.hp), 0);
+  return v + ((x.splash || 0) + (x.bounce || 0)) * 40;
+}
 // Damage the enemy could do to this lane from where it stands. They can move, so it only counts for a little.
 function danger(s, u, lane) {
   let n = 0;
@@ -86,8 +95,9 @@ export function botOrders(s, level = s.difficulty || 'normal', rand = Math.rando
       if (!E.canAct(u) || u.lead) continue;
       if (E.partners(s, u).length) {
         act[u.uid] = { kind: 'basic' };
-        const joint = E.jointOf(s, u), vs = E.victims(s, 1 - side, u.lane, E.aimLanes(u, E.moveOf(u, 'basic')));
-        for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = joint.members.length + (joint.syn?.name === 'Grave' ? 1 : 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken) v += x.u.brk <= cuts ? 60 : 10 * cuts; if (joint.syn) v += 14; }
+        const { members, combo } = E.jointOf(s, u), vs = E.victims(s, 1 - side, u.lane, E.aimLanes(u, E.moveOf(u, 'basic')));
+        for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u, x.u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = members.length + (combo?.brk || 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken) v += x.u.brk <= cuts ? 60 : 10 * cuts; }
+        if (combo && vs.length) v += comboValue(s, combo, members, vs);
       } else {
         const support = u.id === 'unicorn' || u.id === 'yeti' || u.id === 'siren' ? us.map(x => x.lane).join('') : '';
         const k = `${u.uid}|${u.lane}|${support}|${siren ? foes.map(f => f.lane).join('') : ''}`, a = (memo[k] ||= bestAct(s, u) || { kind: 'basic', v: 0 });

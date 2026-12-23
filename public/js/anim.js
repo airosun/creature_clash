@@ -240,12 +240,13 @@ const typeIcon = t => (t === 'Earth' ? `<span class="c-rock">${raw('rock', '')}<
 export async function animateEvent(S, ev, prev) {
   const now = ev.view, before = uid => prev.units.find(c => c.uid === uid), lanes = uniq((ev.tiles || []).map(t => t.lane)), side = ev.tiles?.[0]?.side ?? ev.side;
   const old = { ...ev, side, tiles: lanes };
-  if (ev.joint) {   // everyone in the lane strikes at once; a synergy attack swirls both types together first
+  if (ev.joint) {   // the types swirl together, then everyone strikes at once
     const lead = before(ev.actor), p = lead.owner, foe = 1 - p, c = S.at(p, ev.from), types = ev.types;
-    if (ev.syn) await Promise.all(types.slice(0, 2).map((t, i) => S.pop(p, ev.from, typeIcon(t), [{ transform: `rotate(${i * 180}deg) translateX(90%) rotate(${-i * 180}deg) scale(.5)`, opacity: 0 }, { transform: `rotate(${i * 180 + 240}deg) translateX(60%) rotate(${-i * 180 - 240}deg) scale(.9)`, opacity: 1, offset: .6 }, { transform: 'scale(1.3)', opacity: 0 }], 620, .6)));
+    const n = types.length;
+    await Promise.all(types.map((t, i) => { const r = i * 360 / n; return S.pop(p, ev.from, typeIcon(t), [{ transform: `rotate(${r}deg) translateX(90%) rotate(${-r}deg) scale(.5)`, opacity: 0 }, { transform: `rotate(${r + 240}deg) translateX(60%) rotate(${-r - 240}deg) scale(.9)`, opacity: 1, offset: .6 }, { transform: 'scale(1.3)', opacity: 0 }], 620, .6); }));
     await S.lunge([p, ev.from], S.mid(foe, lanes), async () => {
       await Promise.all(lanes.flatMap((q, i) => types.map((t, k) => S.shoot(c.y > S.at(foe, q).y ? { ...S.at(foe, q), y: S.at(foe, q).y + c.h } : { ...S.at(foe, q), y: S.at(foe, q).y - c.h }, S.at(foe, q), typeIcon(t), c.h * .45, 240, { delay: k * 110 + i * 60, grow: 1.5 }))));
-      await S.burst(foe, lanes, COLOR[types[0]], ev.syn ? 1.35 : 1); if (types[1]) await S.burst(foe, lanes, COLOR[types[1]], ev.syn ? 1.1 : .8);
+      await S.burst(foe, lanes, COLOR[types[0]], n > 2 ? 1.5 : 1.25); if (types[1]) await S.burst(foe, lanes, COLOR[types[1]], .9);
     });
     return;
   }
