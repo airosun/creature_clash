@@ -19,7 +19,7 @@ CPU battle, waves with a boss, boss rush, online rooms with a 4-letter code, two
 
 ## The rules in short
 
-- Sides take turns. Move any creature to any open lane, give each an action, then they act from lane 1 to lane 5.
+- Sides take turns. Drag (or tap) any creature to any open lane, or onto an ally for a joint attack that the ally leads. Drag the reserve onto a creature to swap, then wait 1 turn before the next swap. Give each an action, then they act from lane 1 to lane 5.
 - Basic attacks follow the creature's arrows. Each creature also has a skill and a special with cooldowns. The special charges from landing attacks, being hit and some skills.
 - Creatures have physical and special attack and defense, and attack with the higher attack.
 - Hitting the weak spot (left, center or right) drains the break bar. A broken creature takes 30% more damage and misses its next turn.

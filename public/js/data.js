@@ -26,7 +26,7 @@ export const RULES = {
   full: 100,                          // special is ready at this charge
   hitGain: 15, extraGain: 5, hurtGain: 12, secondStart: 25,
   specialCd: 3,
-  swapCd: 6,
+  swapCd: 1,                          // turns to wait after swapping before you can swap again
   duskRound: 20, dusk: 0.10,          // in duels, damage grows by this much each round after round 20
 
   // joint attacks
@@ -162,6 +162,8 @@ export const BOSSES = {
     ult: b('Ragnarok', 'cols', 170, { w: 3, charge: true, ground: ['fire', 3], hell: true }) },
 };
 
+Object.values(CREATURES).forEach((x, i) => { x.no = i + 1; });     // Dex numbers follow the order above
+Object.values(BOSSES).forEach((x, i) => { x.no = i + 1; });
 for (const [id, x] of Object.entries(CREATURES)) {
   x.id = id;
   x.basic = { power: RULES.basic[x.arrows.length], aim: 'arrows', cd: 0, hits: 1, text: '', ...x.basic };

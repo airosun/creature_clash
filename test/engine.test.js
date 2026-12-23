@@ -92,6 +92,7 @@ test('the reserve comes in by itself after a knockout, and swapping has a cooldo
   assert.notEqual(u(r, 'b3').lane, null);
   const w = lay('hydra@2 yeti@r kraken@0 golem@4', 'dragon@0'); r = go(w, {}, { swap: 'a0', place: { a0: { lane: 3, lead: null } } });
   assert.equal(u(r, 'a1').lane, 3, 'steps first, then swaps'); assert.equal(u(r, 'a0').lane, null); assert.equal(r.state.swapCd[0], R.swapCd); assert.equal(E.canSwap(r.state, u(r, 'a1')), false);
+  r = go(r.state); assert.equal(E.canSwap(r.state, u(r, 'a1')), false, 'one turn off'); r = go(r.state); r = go(r.state); assert.equal(E.canSwap(r.state, u(r, 'a1')), true);
 });
 test('ground effects: fire, ice, puddles and light', () => {
   let s = lay('yeti@2 dragon@0', 'golem@4'); s.tiles[0][2].fire = { left: 2 }; s.tiles[0][0].fire = { left: 2 };

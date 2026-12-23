@@ -52,9 +52,10 @@ export function makeStage(board, { speed = 1, alive = () => true } = {}) {
   };
   // Lifts a creature off its square so it can move freely across the board.
   const lift = (p, q, withPlate = false) => {
-    const t = tile(p, q), c = at(p, q), fig = t.querySelector(':scope > .fig'), plate = t.querySelector('.plate'), b = box(p, q);
+    const t = tile(p, q), c = at(p, q), fig = t.querySelector('.fig'), plate = t.querySelector('.plate'), b = box(p, q);
     const d = put('', b.x, b.y, b.w, b.h, 'token');
-    for (const el of withPlate ? [fig, plate] : [fig]) if (el) { d.append(el.cloneNode(true)); el.style.visibility = 'hidden'; }
+    const lb = layer.getBoundingClientRect(), ox = b.x - b.w / 2 + lb.left, oy = b.y - b.h / 2 + lb.top;
+    for (const el of withPlate ? [fig, plate] : [fig]) if (el) { const r = el.getBoundingClientRect(), k = el.cloneNode(true); k.style.cssText = `position:absolute;inset:auto;margin:0;left:${r.left - ox}px;top:${r.top - oy}px;width:${r.width}px;height:${r.height}px;translate:none;font-size:${getComputedStyle(el).fontSize}`; d.append(k); el.style.visibility = 'hidden'; }
     return Object.assign(d, { home: t.classList.contains('boss') ? { ...at(p, q), x: b.x } : at(p, q), drop: () => { d.remove(); [fig, plate].forEach(e => e && (e.style.visibility = '')); } });
   };
   const T = (x, y, rest = '') => ({ transform: `translate(${x}px, ${y}px) ${rest}` });
@@ -71,19 +72,17 @@ export function makeStage(board, { speed = 1, alive = () => true } = {}) {
       const tk = lift(...from), gap = Math.hypot(target.x - tk.home.x, target.y - tk.home.y);
       const reach = Math.max(0, 1 - tk.home.h * .42 / gap);   // stop right against the target, however far it is
       const dx = (target.x - tk.home.x) * reach, dy = (target.y - tk.home.y) * reach;
-      await run(tk, [T(0, 0), T(-dx * .12, -dy * .12, 'scale(.94)')], 190);
-      await run(tk, [T(-dx * .12, -dy * .12, 'scale(.94)'), T(dx, dy, `scale(1.14) rotate(${spin}deg)`)], 190, { easing: 'cubic-bezier(.6,0,.9,.5)' });
+      // One unbroken move: ease back, then strike. Splitting it up made it stutter.
+      await run(tk, [{ ...T(0, 0, 'scale(1) rotate(0deg)'), easing: 'cubic-bezier(.3,0,.5,1)' }, { ...T(-dx * .1, -dy * .1, 'scale(.95) rotate(0deg)'), offset: .46, easing: 'cubic-bezier(.7,0,.8,.6)' }, T(dx, dy, `scale(1.14) rotate(${spin}deg)`)], 430, { easing: 'linear' });
       await impact();
-      await run(tk, [T(dx, dy, `scale(1.14) rotate(${spin}deg)`), T(0, 0)], 280, { easing: 'ease-in-out' });
+      await run(tk, [T(dx, dy, `scale(1.14) rotate(${spin}deg)`), T(0, 0, 'scale(1) rotate(0deg)')], 360, { easing: 'cubic-bezier(.35,0,.2,1)' });
       tk.drop();
     },
     async leap(from, target, impact) {
       const tk = lift(...from), dx = target.x - tk.home.x, dy = target.y - tk.home.y, up = Math.max(Math.min(dy, 0) - tk.home.h * .9, tk.home.h * .3 - tk.home.y);
-      await run(tk, [T(0, 0, 'scale(1)'), T(0, tk.home.h * .06, 'scale(1.08, .86)')], 170);
-      await run(tk, [T(0, 0), T(dx * .55, up, 'scale(1.4)')], 330, { easing: 'cubic-bezier(.2,.7,.4,1)' });
-      await run(tk, [T(dx * .55, up, 'scale(1.4)'), T(dx, dy, 'scale(1.1)')], 180, { easing: 'cubic-bezier(.7,0,1,.6)' });
+      await run(tk, [{ ...T(0, 0, 'scale(1, 1)'), easing: 'ease-out' }, { ...T(0, tk.home.h * .06, 'scale(1.07, .88)'), offset: .22, easing: 'cubic-bezier(.2,.6,.4,1)' }, { ...T(dx * .55, up, 'scale(1.35, 1.35)'), offset: .72, easing: 'cubic-bezier(.6,0,.9,.6)' }, T(dx, dy, 'scale(1.1, 1.1)')], 700, { easing: 'linear' });
       await impact();
-      await run(tk, [T(dx, dy, 'scale(1.1)'), T(dx / 2, dy / 2 - tk.home.h * .5), T(0, 0)], 380, { easing: 'ease-in-out' });
+      await run(tk, [T(dx, dy, 'scale(1.1)'), T(dx / 2, dy / 2 - tk.home.h * .4, 'scale(1.05)'), T(0, 0, 'scale(1)')], 440, { easing: 'cubic-bezier(.4,0,.2,1)' });
       tk.drop();
     },
     async shoot(from, to, html, size, ms = 420, { spin = 0, arc = 0, delay = 0, grow = 1, face = false } = {}) {
@@ -262,16 +261,7 @@ export async function animateEvent(S, ev, prev) {
     if (f) await f(S, { p: c.owner, q: ev.from, c: at, up: at.y > S.at(foe, 0).y }, foe, side === foe ? lanes : [], old);
     return;
   }
-  if (ev.kind === 'step') {
-    await Promise.all(now.units.map(async n => {
-      const o = before(n.uid);
-      if (!o || n.lead && o.lead === n.lead || o.lane == null || n.lane == null || o.lane === n.lane) return;
-      const small = !!o.lead, tk = small ? null : S.lift(n.owner, o.lane, true), a = S.at(n.owner, o.lane), to = S.at(n.owner, n.lane), dx = to.x - a.x;
-      const el = tk || S.put(icon(n.id, ''), a.x, a.y, a.h * .5);
-      await S.run(el, [{ transform: 'none' }, { transform: `translate(${dx / 2}px, ${-a.h * .16}px) scale(1.06)` }, { transform: `translate(${dx}px, 0)` }], 480, { easing: 'ease-in-out' });
-    }));
-    return;
-  }
+  if (ev.kind === 'step') return;   // the board itself glides creatures to their new lanes, see glide() in ui.js
   const [q] = lanes; if (q == null) return;
   if (ev.kind === 'swap' || ev.kind === 'enter') {
     const b = S.box(side, q), dir = b.y > S.at(1 - side, q).y ? 1 : -1, off = `translateY(${dir * b.h * .4}px)`;
