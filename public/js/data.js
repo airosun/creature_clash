@@ -31,6 +31,7 @@ export const RULES = {
 
   // joint attacks
   joint: 1.1, partner: 0.8,            // each partner adds 10% to everyone; see joint.js for the attacks
+  jointCd: 2, trioCd: 3,              // turns a creature waits before it can take part in another joint attack effect
   // ground
   fire: 20, ice: 12, iceGain: 0.5, puddle: 1.25, glow: 1.25,
   // effects

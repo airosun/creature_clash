@@ -82,6 +82,7 @@ function jointBook(type) {
   return `${seg('jtype', TYPE_NAMES.map(t => [t, `${icon(t, `c-${t}`)} ${t}`]), type)}
   <div class="jbook"><section><h3>${type} leads one partner</h3><p class="hint">Always a ${type} attack. The partner's type decides the effect.</p><ul class="joints">${TYPE_NAMES.map(s => jointRow(type, s)).join('')}</ul></section>
   <section><h3>Three types with ${type}</h3><p class="hint">The same attack whoever leads. It strikes with whichever of its types does best against the target, or the leader's type if none does better.</p><ul class="joints">${trios.map(([k, x]) => { const o = [type, ...k.split('+').filter(y => y !== type)]; return `<li><span class="duo three">${o.map(y => icon(y, `c-${y}`)).join('')}</span><div><b>${x.name}</b> <span class="kind">${o.join(', ')}</span><p>${comboText(x)}</p></div></li>`; }).join('')}</ul></section></div>
+  <p class="hint">After an effect triggers, the creatures involved cannot trigger another for ${RULES.jointCd} turns, or ${RULES.trioCd} after a trio. They can still attack together for damage.</p>
   <p class="hint">Three creatures with only two types between them use the pair attack for the leader's type and the other type.</p>`;
 }
 function sheet(c, live = null) {
@@ -264,6 +265,8 @@ function planParts() {
 }
 const planBoard = x => board({ ...x.m, intent: x.s.intent }, { marks: x.marks, cast: x.cast, sel: x.u.uid, order: actOrder(x.m, x.p), lines: x.p === topSide() ? x.lines.replace(/100L(\S+) 0/g, '0L$1 100') : x.lines, top: topSide() });
 // The joint attack you would get if this creature joined that leader.
+const waitWord = n => `effect ready in ${n} turn${n > 1 ? 's' : ''}`;
+const waitWith = (m, lead, uid) => Math.max(...[lead, ...E.partners(m, lead), E.get(m, uid)].map(u => u.cd.joint));
 const comboWith = (m, lead, uid) => comboOf([lead, ...E.partners(m, lead).filter(p => p.uid !== uid), E.get(m, uid)].map(u => E.dataOf(u).type));
 function planPanel(x) {
   const { s, p, m, us, u, d, a, mv, lead, mates } = x, able = E.canAct(u), res = E.reserve(s, p)[0], body = x.body;
@@ -276,7 +279,7 @@ function planPanel(x) {
   else if (lead || mates.length) {
     const L = lead || u, j = E.jointOf(m, L);
     const foe = j.combo && E.victims(m, 1 - p, L.lane, E.aimLanes(L, E.moveOf(L, 'basic')))[0], used = j.combo && E.jointType(j.combo, foe && E.dataOf(foe.u).type);
-    info = j.combo ? `<p class="do">${j.combo.name}. ${typeTag(used)} attack</p><p>${comboText(j.combo)}</p><p class="hint">Uses ${E.nameOf(L)}'s arrows and ${E.statOf(L) === 'p' ? 'physical' : 'special'} attack. Enemy hits on this lane hit ${j.members.length > 2 ? 'all of them' : 'both'}.</p>` : '<p class="do">Its partner cannot act, so it attacks alone.</p>';
+    info = !E.canAct(L) ? `<p class="do">${E.nameOf(L)} is leading but ${L.broken ? 'is broken' : 'is stone'}, so this group cannot attack.</p><p>Split ${E.nameOf(u)} off to act this turn.</p>` : j.combo ? `<p class="do">${j.combo.name}. ${typeTag(used)} attack</p>${j.wait ? `<p><b>${cap(waitWord(j.wait))}.</b> Until then it does damage only.</p>` : `<p>${comboText(j.combo)} Then the effect recharges for ${j.combo.trio ? RULES.trioCd : RULES.jointCd} turns.</p>`}<p class="hint">Uses ${E.nameOf(L)}'s arrows and ${E.statOf(L) === 'p' ? 'physical' : 'special'} attack. Enemy hits on this lane hit ${j.members.length > 2 ? 'all of them' : 'both'}.</p>` : '<p class="do">Its partner cannot act, so it attacks alone.</p>';
   } else if (mv) info = `<p class="do">${mv.name}. ${a.target == null && aimWord[mv.aim] || moveFacts(mv)}</p><p>${mv.text || `${E.statOf(u) === 'p' ? 'Physical' : 'Special'} ${d.type} attack.`}</p>`;
   else info = `<p class="do">Pick a move for ${E.nameOf(u)}, or drag it to another lane.</p>`;
   if (able && !lead && u.fx.rooted) info += '<p>Held: it cannot change lanes this turn.</p>';
@@ -286,7 +289,7 @@ function planPanel(x) {
     <div class="tabs">${us.map(y => `<button type="button" data-act="sel" data-uid="${y.uid}" data-k="tab-${y.uid}" class="${y.uid === u.uid ? 'on' : ''}" aria-pressed="${y.uid === u.uid}">${icon(y.id)}<span><b>${E.nameOf(y)}</b><span>${doing(y)}</span></span></button>`).join('')}</div>
     <div class="moves">${KINDS.map(k => { const w = d[k], n = able ? note(k) : 'Cannot act', on = able && (lead ? false : a?.kind === k); return `<button type="button" class="mv k-${k} ${on ? 'on' : ''}" data-act="move" data-id="${k}" data-k="m-${k}" aria-pressed="${!!on}" ${n || lead ? 'disabled' : ''}>${k === 'special' ? `<i class="fill" style="width:${u.charge}%"></i>` : ''}${aimIcon(d, w)}<b>${w.name}</b><span>${n || (w.power ? `${w.power} power` : KIND_NAME[k])}</span></button>`; }).join('')}</div>
     ${middle(info)}
-    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split">${icon('split')}<span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}">${icon('join')}<span>Join ${E.nameOf(y)}<i>${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
+    <div class="actions">${lead ? `<button type="button" class="alt" data-act="split" data-k="split">${icon('split')}<span>Split off</span></button>` : ''}${joinable.map(y => `<button type="button" class="alt" data-act="join" data-uid="${y.uid}" data-k="join-${y.uid}">${icon('join')}<span>Join ${E.nameOf(y)}<i class="${waitWith(m, y, u.uid) ? 'wait' : ''}">${comboWith(m, y, u.uid).name}</i></span></button>`).join('')}
       ${res && able && !lead && !mates.length ? `<button type="button" class="alt ${G.draft.swap ? 'on' : ''}" data-act="swap" data-k="swap" ${E.canSwap(s, body) ? '' : 'disabled'}>${icon('swap')}<span>${G.draft.swap ? 'Undo swap' : s.swapCd[p] ? `Swap ready<br>next turn` : `Swap in<br>${E.nameOf(res)}`}</span></button>` : ''}
       <button type="button" class="main" data-act="lock" data-k="lock">${waiting && waiting < us.length ? `End turn<small>${waiting} without orders</small>` : 'End turn'}</button></div>`;
 }
@@ -478,6 +481,7 @@ function statsDialog(uid, s = nowState()) {
   const row = p => `<div class="who"><b class="t${p}">${sideName(p)}</b>${s.units.filter(u => u.owner === p).sort((x, y) => order(x) - order(y)).map(u => `<button type="button" data-act="info" data-uid="${u.uid}" data-k="w-${u.uid}" class="${u.uid === uid ? 'on' : ''} ${u.ko ? 'out' : ''}" aria-pressed="${u.uid === uid}">${icon(u.id)}<span>${E.nameOf(u)}</span><small>${where(u)}</small></button>`).join('')}</div>`;
   const bits = [c.ko ? 'Knocked out' : c.lane == null ? 'In reserve' : d.boss ? 'Fills lanes 2 to 4' : `Lane ${c.lane + 1}`, !d.boss && !c.ko && `special ${Math.round(c.charge)}% charged`, !c.ko && (c.broken ? 'broken' : `break bar ${c.brk} of ${d.brk}`)].filter(Boolean).join(', ');
   const waits = d.boss ? [] : KINDS.slice(1).filter(k => c.cd[k]).map(k => `${d[k].name} is ready in ${c.cd[k]} turn${c.cd[k] > 1 ? 's' : ''}.`);
+  if (c.cd.joint) waits.push(`Its joint attack effects are ready in ${c.cd.joint} turn${c.cd.joint > 1 ? 's' : ''}.`);
   openDialog(`<h2>Creature stats</h2><div class="whos">${row(topSide())}${row(1 - topSide())}</div>
     <div class="detail-head"><span class="portrait side-b${c.owner}">${icon(c.id)}</span><div><h2>${d.name}</h2><p>${cap(label(c))}. ${bits}.</p></div></div>
     ${fxList(c).length ? `<ul class="fxs">${fxList(c).map(k => `<li><b>${E.FX_TEXT[k][0]}</b>, ${c.fx[k].left} turn${c.fx[k].left > 1 ? 's' : ''} left. ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}${waits.length ? `<p>${waits.join(' ')}</p>` : ''}
@@ -493,7 +497,7 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. When the studs run out the creature is broken. It takes 30% more damage and misses its next turn.</p>
   <h3>Joint attacks</h3><p>A creature can join an ally in its lane. They attack together with the leader's arrows and the leader's kind of attack, physical or special. They stay together until you split them, and an enemy hit on that lane hits everyone in it. One arrow can lead 2 partners, two arrows can lead 1, three arrows cannot lead.</p>
   <h3>Types</h3>${typeWheel()}${WHEEL_KEY}
-  <h3>Joint attack effects</h3><p>With one partner, the attack has the leader's type and an effect from the partner's type. Fire leading Water makes Steam Burst, and Water leading Fire makes Scald. Three different types make a trio attack, which is the same whoever leads. It strikes with whichever of its types does best against the target, or the leader's type if none does better. The Types button in battle and the Creature Dex list every one.</p>
+  <h3>Joint attack effects</h3><p>With one partner, the attack has the leader's type and an effect from the partner's type. Fire leading Water makes Steam Burst, and Water leading Fire makes Scald. Three different types make a trio attack, which is the same whoever leads. It strikes with whichever of its types does best against the target, or the leader's type if none does better. After an effect triggers, the creatures involved cannot trigger another for ${RULES.jointCd} turns, or ${RULES.trioCd} after a trio, but they can still attack together for damage. The Types button in battle and the Creature Dex list every one.</p>
   <h3>Reserve</h3><p>The fourth creature comes in by itself when an ally falls. You can also swap it in on your turn, then you wait 1 turn before you can swap again.</p>
   <h3>Ground effects</h3><ul>${['fire', 'ice', 'puddle', 'light', 'dark', 'block'].map(k => `<li>${E.LANE_TEXT[k]}</li>`).join('')}</ul>
   <h3>Bosses</h3><p>A boss fills the middle 3 lanes and shows its next move. Striped lanes are where it will land, so move out. Breaking a boss while it winds up cancels the attack.</p>
@@ -550,7 +554,7 @@ function dropResult(l) {
   }
   const r = planMove(drag.uid, l); if (r.same) return { ok: true }; if (r.err) return { tip: r.err };
   if (!r.lead) return { ok: true }; const x = comboWith(fieldNow(), r.lead, drag.uid);
-  return { ok: true, join: true, tip: `${x.name}, led by ${E.nameOf(r.lead)}` };
+  return { ok: true, join: true, tip: `${x.name}, led by ${E.nameOf(r.lead)}${waitWith(fieldNow(), r.lead, drag.uid) ? `, ${waitWord(waitWith(fieldNow(), r.lead, drag.uid))}` : ''}` };
 }
 const dropTiles = () => (drag.kind === 'team' ? [...document.querySelectorAll('.minirow .sq')] : [...document.querySelectorAll(`#b-board .sq[data-p="${side()}"]`)]);
 function beginDrag() {

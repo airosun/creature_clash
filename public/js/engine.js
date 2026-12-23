@@ -57,7 +57,7 @@ export function teamError(t) {
 }
 function makeUnit(id, uid, owner, lane, scale = 1) {
   const d = CREATURES[id] || BOSSES[id], hp = Math.round(d.hp * (d.boss ? 0.4 + scale * 0.6 : scale));
-  const u = { uid, id, owner, hp, max: hp, lane, lead: null, ko: false, charge: 0, cd: { skill: 0, special: 0 }, brk: d.brk, broken: false, fx: {}, hoard: 0, lastLane: null, atkLane: null, pow: scale === 1 ? 1 : d.boss ? 0.5 + scale * 0.5 : scale, st: { dealt: 0, taken: 0, healed: 0, broke: 0, kos: 0 } };
+  const u = { uid, id, owner, hp, max: hp, lane, lead: null, ko: false, charge: 0, cd: { skill: 0, special: 0, joint: 0 }, brk: d.brk, broken: false, fx: {}, hoard: 0, lastLane: null, atkLane: null, pow: scale === 1 ? 1 : d.boss ? 0.5 + scale * 0.5 : scale, st: { dealt: 0, taken: 0, healed: 0, broke: 0, kos: 0 } };
   if (lane != null) enter(u);
   return u;
 }
@@ -167,14 +167,15 @@ export function victims(s, side, from, lanes) {
 }
 export const jointOf = (s, lead) => {
   const members = [lead, ...partners(s, lead).filter(canAct)];
-  return { members, combo: members.length > 1 ? comboOf(members.map(u => dataOf(u).type)) : null };
+  // wait: turns until everyone in the group can trigger an effect again. The attack still works meanwhile, without its effect.
+  return { members, combo: members.length > 1 ? comboOf(members.map(u => dataOf(u).type)) : null, wait: Math.max(...members.map(u => u.cd.joint)) };
 };
 // A pair always attacks with the leader's type. A trio uses whichever of its types does best, or the leader's if none does better.
 export const jointType = (combo, target) => (combo?.trio && target ? combo.types.reduce((best, t) => (typeMult([t], target) > typeMult([best], target) ? t : best)) : combo?.types[0]);
 // Every member of a joint attack uses the leader's arrows and the leader's preferred kind of attack.
 export function jointHits(s, lead, target = null) {
-  const { members, combo } = jointOf(s, lead), base = moveOf(lead, 'basic').power, type = jointType(combo, target && dataOf(target).type) || dataOf(lead).type;
-  return members.map(u => ({ u, power: base * (u === lead ? 1 : R.partner), opt: { stat: statOf(lead), types: [type], pierce: combo?.pierce || 0, mult: R.joint ** (members.length - 1) * (combo?.mult || 1) } }));
+  const { members, combo, wait } = jointOf(s, lead), fx = wait ? null : combo, base = moveOf(lead, 'basic').power, type = jointType(combo, target && dataOf(target).type) || dataOf(lead).type;
+  return members.map(u => ({ u, power: base * (u === lead ? 1 : R.partner), opt: { stat: statOf(lead), types: [type], pierce: fx?.pierce || 0, mult: R.joint ** (members.length - 1) * (fx?.mult || 1) } }));
 }
 export function readyError(s, u, kind) {
   if (kind === 'basic') return null;
@@ -429,12 +430,13 @@ function dragUnder(T, u, rows) {
 }
 
 function jointAttack(T, lead) {
-  const { s, side, foe, ev } = T, { members, combo } = jointOf(s, lead), lanes = aimLanes(lead, moveOf(lead, 'basic'));
+  const { s, side, foe, ev } = T, { members, combo, wait } = jointOf(s, lead), fx = wait ? null : combo, lanes = aimLanes(lead, moveOf(lead, 'basic'));
   const vs = victims(s, foe, lead.lane, lanes), names = members.map(u => `@${u.uid}`);
-  const text = `${names.slice(0, -1).join(', ')} and ${names.at(-1)} use ${combo.name}.`;
+  const text = `${names.slice(0, -1).join(', ')} and ${names.at(-1)} use ${combo.name}${wait ? ', with its effect still recharging' : ''}.`;
   const used = jointType(combo, vs[0] && dataOf(vs[0].u).type);
-  const rows = strike(T, lead, vs.flatMap(v => jointHits(s, lead, v.u).map(h => ({ by: h.u, power: h.power, opt: h.opt, v }))), { text, actor: lead.uid, joint: members.map(u => u.uid), combo: combo.name, type: used, types: [used, ...combo.types.filter(t => t !== used)], tiles: lanes.map(l => ({ side: foe, lane: l })), from: lead.lane }, { combo, attackers: members });
-  if (combo.ground) {
+  const rows = strike(T, lead, vs.flatMap(v => jointHits(s, lead, v.u).map(h => ({ by: h.u, power: h.power, opt: h.opt, v }))), { text, actor: lead.uid, joint: members.map(u => u.uid), combo: combo.name, type: used, types: [used, ...combo.types.filter(t => t !== used)], tiles: lanes.map(l => ({ side: foe, lane: l })), from: lead.lane }, { combo: fx, attackers: members });
+  if (fx && (rows.length || fx.ground)) for (const u of members) u.cd.joint = (combo.trio ? R.trioCd : R.jointCd) + 1;
+  if (fx?.ground) {
     const over = [...new Set(lanes.flatMap(l => (combo.spread ? [l - 1, l, l + 1] : [l])).filter(inField))].sort();
     for (const l of over) setGround(s, foe, l, combo.ground[0], combo.ground[1], { hell: combo.hell });
     ev({ kind: 'ground', text: groundText(combo.ground[0], combo), tiles: over.map(l => ({ side: foe, lane: l })), type: { fire: 'Fire', puddle: 'Water', light: 'Light', dark: 'Dark' }[combo.ground[0]] });
@@ -535,7 +537,7 @@ function endOfTurn(T, wasBroken) {
   }
   for (const u of active(s, foe)) for (const [k, f] of Object.entries(u.fx)) if (f.foe && --f.left <= 0) delete u.fx[k];
   for (const t of s.tiles[side]) for (const k of Object.keys(t)) if (--t[k].left <= 0) delete t[k];
-  for (const u of s.units) if (u.owner === side) for (const k of ['skill', 'special']) if (u.cd[k]) u.cd[k]--;
+  for (const u of s.units) if (u.owner === side) for (const k of ['skill', 'special', 'joint']) if (u.cd[k]) u.cd[k]--;
   if (s.swapCd[side]) s.swapCd[side]--;
   for (const u of wasBroken) if (!u.ko && u.broken) { u.broken = false; u.brk = dataOf(u).brk; ev({ kind: 'recover', text: `@${u.uid} recovers and its break bar refills.`, tiles: u.lane == null ? [] : [{ side, lane: u.lane }] }); }
   if (bossOf(s, 1) && side === 1 && !(s.intent?.wound)) setIntent(s);

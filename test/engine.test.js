@@ -98,6 +98,14 @@ test('joint attack effects happen', () => {
 test('trio attacks land with all three and use the best type', () => {
   const r = hit(lay('phoenix@2 hydra@0 thunderbird@4', 'dragon@2'), B, { place: all3 }), e = r.events.find(x => x.joint); assert.equal(e.combo, 'Boiling Tempest'); assert.equal(e.type, 'Water'); assert.equal(e.dmg[0].mult, R.weak); assert.equal(e.joint.length, 3);
 });
+test('joint effects recharge on the creatures, so swapping the leader does not dodge it', () => {
+  let r = hit(lay('phoenix@2 yeti@0 griffin@4', 'dragon@2'), B, { place: pairUp }); assert.ok(u(r, 'b0').fx.steam); assert.equal(u(r, 'a0').cd.joint, R.jointCd); assert.equal(u(r, 'a2').cd.joint, 0);
+  r = go(r.state); u(r, 'b0').fx = {};
+  const flip = { a0: { lane: 2, lead: 'a1' }, a1: { lane: 2, lead: null } }, hp = u(r, 'b0').hp;
+  r = hit(r.state, { a1: { kind: 'basic' } }, { place: flip }); assert.equal(r.events.find(e => e.joint).combo, 'Scald'); assert.equal(u(r, 'b0').fx.burn, undefined); assert.ok(u(r, 'b0').hp < hp, 'still does damage'); assert.match(r.events.find(e => e.joint).text, /recharging/);
+  r = go(r.state); r = hit(r.state, {}); r = go(r.state); u(r, 'b0').fx = {}; r = hit(r.state, { a1: { kind: 'basic' } }); assert.ok(u(r, 'b0').fx.burn, 'ready again');
+  r = hit(lay('phoenix@2 hydra@0 thunderbird@4', 'dragon@2'), B, { place: all3 }); assert.equal(u(r, 'a2').cd.joint, R.trioCd);
+});
 test('covered attackers and veiled targets cause misses, about as often as stated', () => {
   let miss = 0; const n = 3000;
   for (let i = 0; i < n; i++) { const s = lay('minotaur@2', 'dragon@2', i * 7919 + 3); u(s, 'a0').fx.steam = { left: 2 }; const r = E.resolveTurn(s, { act: B }); if (u(r, 'b0').hp === u(r, 'b0').max) { miss++; assert.match(r.events[0].text, /misses/); assert.equal(u(r, 'b0').brk, 4); } }

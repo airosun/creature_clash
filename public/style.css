@@ -78,6 +78,8 @@ dialog { border: 0; padding: 1.3rem 1.5rem 1.6rem; width: min(720px, 94vw); max-
 .leads { margin-top: .6rem; } .leads summary { cursor: pointer; font-weight: 700; padding: .5rem 0; }
 .c-Fire { color: var(--Fire); } .c-Water { color: var(--Water); }
 
+.actions .alt i.wait { color: var(--soft); font-weight: 400; }
+
 /* the Dex */
 .dexhead { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.4rem; } .dexhead h2 { font-size: 2.2rem; }
 .tools { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: 1rem 0 1.2rem; padding: .8rem; background: var(--slab); border: 1.5px solid var(--line); border-radius: 4px; } .pick { flex: 1 1 130px; min-width: 0; } .pick span { display: block; font-size: .85rem; color: var(--soft); } .find { flex: 2 1 190px; } .tools button { white-space: nowrap; }

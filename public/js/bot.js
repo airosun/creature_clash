@@ -95,7 +95,7 @@ export function botOrders(s, level = s.difficulty || 'normal', rand = Math.rando
       if (!E.canAct(u) || u.lead) continue;
       if (E.partners(s, u).length) {
         act[u.uid] = { kind: 'basic' };
-        const { members, combo } = E.jointOf(s, u), vs = E.victims(s, 1 - side, u.lane, E.aimLanes(u, E.moveOf(u, 'basic')));
+        const { members, combo: named, wait } = E.jointOf(s, u), combo = wait ? null : named, vs = E.victims(s, 1 - side, u.lane, E.aimLanes(u, E.moveOf(u, 'basic')));
         for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u, x.u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = members.length + (combo?.brk || 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken) v += x.u.brk <= cuts ? 60 : 10 * cuts; }
         if (combo && vs.length) v += comboValue(s, combo, members, vs);
       } else {
