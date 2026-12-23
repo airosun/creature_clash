@@ -184,7 +184,7 @@ function board(s, { marks = {}, dmg = [], cast = {}, actor = null, sel = null, o
       ${ground.length ? `<span class="terrain">${ground.map(k => icon({ fire: 'Fire', puddle: 'puddle', ice: 'ice', light: 'Light', dark: 'Dark', block: 'wall' }[k], { fire: t.fire?.hell ? 'c-hell' : 'c-Fire', puddle: 'c-Water', ice: 'c-ice', light: 'c-Light', dark: 'c-Dark', block: '' }[k])).join('')}</span>` : ''}
       ${t.block ? icon('wall', 'wallfig') : ''}<span class="ln">${l + 1}</span>
       ${u ? `<span class="body"><span class="fig" data-fig="${u.uid}">${icon(u.id)}</span>${us.slice(1).map((x, i) => `<span class="fig2 f${i}" data-fig="${x.uid}">${icon(x.id)}</span>`).join('')}
-        <span class="guard w-${d.weak} ${cast[u.uid]?.spot ? 'cut' : ''}" title="Weak spot: ${d.weak}">${pips(u.brk, d.brk)}</span>${boss ? '' : arrowsIcon(d.arrows, p === top)}
+        <span class="guard w-${d.weak} ${u.fx.steady ? 'held' : ''} ${cast[u.uid]?.spot ? 'cut' : ''}" title="Weak spot: ${d.weak}">${pips(u.brk, d.brk)}</span>${boss ? '' : arrowsIcon(d.arrows, p === top)}
         ${u.broken ? '<span class="tagline">Broken</span>' : u.fx.stone ? '<span class="tagline">Stone</span>' : u.winding ? '<span class="tagline">Winding up</span>' : ''}
         ${fxList(u).length ? `<span class="fxn ${fxList(u).some(bad) ? 'bad' : ''}">${fxList(u).length}<span class="sr"> effects</span></span>` : ''}</span><span class="plates">${us.map(plate).join('')}</span>` : ''}
       ${m.badge ? `<span class="badge">${m.badge}</span>` : ''}
@@ -216,10 +216,12 @@ function tryPlace(next) {
 // What happens if this creature goes to that lane: a move, or a joint attack with whoever is there leading.
 function planMove(uid, lane) {
   const me = standIn(uid), next = placed(), m = fieldNow(), u = E.get(m, uid), there = E.inLane(m, side(), lane), lead = there.find(x => !x.lead);
-  if (!E.canAct(u)) return { err: `${E.nameOf(u)} ${u.broken ? 'is broken' : 'is stone'} and cannot move this turn.` };
+  if (!E.canMove(u)) return { err: `${E.nameOf(u)} is stone and cannot move this turn.` };
   if (there.some(x => x.uid === uid)) return { same: true };
   const own = E.get(G.state, me); if (own.lane !== lane && !E.canReach(G.state, own, lane)) return { err: own.fx.rooted ? `${E.nameOf(own)} is held and cannot change lanes this turn.` : G.state.tiles[side()][lane].block ? 'That lane is walled off this turn.' : `Labyrinth: ${E.nameOf(own)} can only move one lane this turn.` };
   if (lead) {
+    if (u.broken) return { err: `${E.nameOf(u)} is broken. It can move to an open lane, but it cannot join.` };
+    if (lead.broken || lead.fx.stone) return { err: `${E.nameOf(lead)} cannot lead right now.` };
     if (me !== uid || standIn(lead.uid) !== lead.uid) return { err: 'A creature that just swapped in can join next turn.' };
     if (E.partners(m, u).length) return { err: `${E.nameOf(u)} is leading a joint attack. Split its partners off first.` };
     if (!E.maxPartners(lead)) return { err: `${E.nameOf(lead)} has 3 arrows, so it cannot lead a joint attack.` };
@@ -275,7 +277,7 @@ function planPanel(x) {
   const note = k => { const e = E.readyError(m, u, k); return e; };
   let info;
   if (G.msg) info = `<p class="err" role="alert">${G.msg}</p>`;
-  else if (!able) info = `<p class="do">${E.nameOf(u)} ${u.broken ? 'is broken' : 'is stone'} and cannot act or move this turn.</p>`;
+  else if (!able) info = u.broken ? `<p class="do">${E.nameOf(u)} is broken and cannot act this turn.</p><p>It can still move. Drag it to an open lane to get it out of danger.</p>` : `<p class="do">${E.nameOf(u)} is stone and cannot act or move this turn.</p>`;
   else if (lead || mates.length) {
     const L = lead || u, j = E.jointOf(m, L);
     const foe = j.combo && E.victims(m, 1 - p, L.lane, E.aimLanes(L, E.moveOf(L, 'basic')))[0], used = j.combo && E.jointType(j.combo, foe && E.dataOf(foe.u).type);
@@ -398,7 +400,7 @@ function drawBattle() {
 function planCaption(x) {
   const it = x.s.intent; if (it) return `${it.name}: ${bossMove(it)}${it.kind === 'cols' ? ` Aimed at lane${it.lanes.length > 1 ? 's' : ''} ${it.lanes.map(l => l + 1).join(', ')}.` : ''}`;
   const hits = Object.entries(x.cast); if (hits.length) return `This turn should do ${hits.reduce((n, [, c]) => n + c.amount, 0)} damage before critical hits${hits.some(([, c]) => c.broke) ? ' and break an enemy' : ''}${hits.some(([, c]) => c.ko) ? ', with a knockout' : ''}.`;
-  return `${x.s.turn === 1 && x.s.mode !== 'rush' ? `${flip()} ` : ''}Creatures act in order from lane 1 to lane 5.`;
+  return `${x.s.turn === 1 && x.s.mode === 'duel' ? `${flip()} ` : ''}Creatures act in order from lane 1 to lane 5.`;
 }
 
 /* ---------- running a battle ---------- */
@@ -408,7 +410,7 @@ function startBattle() {
   G.state = E.createBattle({ teams: [G.teams[0], mode === 'duel' ? G.teams[1] : null], seed, mode, difficulty: level });
   enterBattle();
 }
-function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; if (G.state.turn === 1 && G.state.mode !== 'rush') G.log.push({ text: flip() }); next(true); }
+function enterBattle() { G.screen = 'battle'; G.log = []; G.draft = newDraft(); G.sel = null; G.msg = ''; document.title = 'Creature Clash'; app.innerHTML = ''; G.phase = 'idle'; if (G.state.turn === 1 && G.state.mode === 'duel') G.log.push({ text: flip() }); next(true); }
 // Who won the opening coin flip, for the first turn and the log.
 const flip = () => { const p = G.state.first; return `Coin flip: ${two() ? `${sideName(p)} goes` : p === G.me ? 'you go' : G.mode === 'online' ? 'your opponent goes' : 'the enemy goes'} first.`; };
 function takeTurn(orders) {
@@ -497,7 +499,7 @@ const rulesDialog = () => openDialog(`<h2>How to play</h2>
   <p>Knock out all 4 enemy creatures. Each side has 3 on the field and 1 in reserve, spread over 5 lanes.</p>
   <h3>Your turn</h3><p>Sides take turns. First move: drag any creature to any open lane, or tap it and tap the lane. Drop it on an ally to start a joint attack, with the ally as leader. Drag your reserve onto a creature to swap them. Press and hold any creature, on either side, to see its stats, or use the Stats button. Then give each one an action. Once you end the turn, your creatures act in order from lane 1 to lane 5.</p>
   <h3>Attacks</h3><p>Each creature has a basic attack that follows its arrows, a skill with a cooldown, and a special. The special charges when the creature lands attacks, gets hit, or uses certain skills. Creatures attack with whichever is higher, physical or special attack, against the matching defense. Any attack has a 10% chance of a critical hit for 50% more damage.</p>
-  <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. When the studs run out the creature is broken. It takes 30% more damage and misses its next turn.</p>
+  <h3>Weak spots</h3><p>The bronze studs beside a creature show its break bar, on the side where it is weak: left, right or center. Attack from the lane to its left to hit its left side, from straight ahead to hit the center, and from the lane to its right to hit its right side. One attack takes one stud from a creature, even a joint attack, unless its effect says it takes more. Against a boss, every creature in a joint attack takes a stud. When the studs run out the creature is broken: it takes 30% more damage and cannot act on its next turn, though it can still move. After it recovers it is steady, and its break bar cannot drop until its next turn ends.</p>
   <h3>Joint attacks</h3><p>A creature can join an ally in its lane. They attack together with the leader's arrows and the leader's kind of attack, physical or special. They stay together until you split them, and an enemy hit on that lane hits everyone in it. One arrow can lead 2 partners, two arrows can lead 1, three arrows cannot lead.</p>
   <h3>Types</h3>${typeWheel()}${WHEEL_KEY}
   <h3>Joint attack effects</h3><p>With one partner, the attack has the leader's type and an effect from the partner's type. Fire leading Water makes Steam Burst, and Water leading Fire makes Scald. Three different types make a trio attack, which is the same whoever leads. It strikes with whichever of its types does best against the target, or the leader's type if none does better. After an effect triggers, the creatures involved cannot trigger another for ${RULES.jointCd} turns, or ${RULES.trioCd} after a trio, but they can still attack together for damage. The Types button in battle and the Creature Dex list every one.</p>

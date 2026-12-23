@@ -13,7 +13,7 @@ const worth = (u, dmg) => Math.min(dmg, u.hp) + (dmg >= u.hp ? 60 : 0);
 function hitValue(s, a, v, power, opt, brk = 0) {
   const n = E.damageOf(s, a, v.u, power, opt), d = E.dataOf(v.u);
   let x = worth(v.u, n);
-  if (n && v.dir === d.weak && !v.u.broken && !E.has(a, 'blind')) x += v.u.brk <= 1 + brk ? 55 : 10 * (1 + brk);
+  if (n && v.dir === d.weak && !v.u.broken && !E.has(v.u, 'steady') && !E.has(a, 'blind')) x += v.u.brk <= 1 + brk ? 55 : 10 * (1 + brk);
   return x;
 }
 const SUPPORT = {
@@ -101,7 +101,7 @@ export function botOrders(s, level = s.difficulty || 'normal', rand = Math.rando
       if (E.partners(s, u).length) {
         act[u.uid] = { kind: 'basic' };
         const { members, combo: named, wait } = E.jointOf(s, u), combo = wait ? null : named, vs = E.victims(s, 1 - side, u.lane, E.aimLanes(u, E.moveOf(u, 'basic')));
-        for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u, x.u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = members.length + (combo?.brk || 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken) v += x.u.brk <= cuts ? 60 : 10 * cuts; }
+        for (const x of vs) { let dmg = 0; for (const h of E.jointHits(s, u, x.u)) dmg += E.damageOf(s, h.u, x.u, h.power, h.opt); v += worth(x.u, dmg); const cuts = (E.dataOf(x.u).boss ? members.length : 1) + (combo?.brk || 0); if (x.dir === E.dataOf(x.u).weak && !x.u.broken && !E.has(x.u, 'steady')) v += x.u.brk <= cuts ? 60 : 10 * cuts; }
         if (combo && vs.length) v += comboValue(s, combo, members, vs);
       } else {
         const support = u.id === 'unicorn' || u.id === 'yeti' || u.id === 'siren' ? us.map(x => x.lane).join('') : '';

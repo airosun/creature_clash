@@ -42,10 +42,20 @@ test('weak spot hits drain the break bar, and a broken creature loses its next t
   let s = lay('phoenix@2 dragon@0', 'cerberus@2 golem@4'); u(s, 'b0').brk = 1;
   let r = hit(s, { a0: { kind: 'basic' } });
   assert.equal(u(r, 'b0').broken, true); assert.ok(r.events.some(e => e.dmg.some(d => d.broke)));
-  assert.equal(E.canReach(r.state, u(r, 'b0'), 1), false);
-  assert.match(E.ordersError(r.state, { place: { b0: { lane: 1, lead: null } } }), /cannot reach/);
-  const before = u(r, 'a0').hp; r = go(r.state, { b0: { kind: 'basic' } });
-  assert.equal(u(r, 'a0').hp, before); assert.equal(u(r, 'b0').broken, false); assert.equal(u(r, 'b0').brk, CREATURES.cerberus.brk);
+  assert.equal(E.canReach(r.state, u(r, 'b0'), 1), true, 'broken creatures can still move'); assert.equal(E.canAct(u(r, 'b0')), false);
+  assert.match(E.ordersError(r.state, { place: { b1: { lane: 2, lead: 'b0' } } }), /lead/); assert.equal(E.canSwap(r.state, u(r, 'b0')), false);
+  const before = u(r, 'a0').hp; r = go(r.state, { b0: { kind: 'basic' } }, { place: { b0: { lane: 3, lead: null } } });
+  assert.equal(u(r, 'b0').lane, 3); assert.equal(u(r, 'a0').hp, before); assert.equal(u(r, 'b0').broken, false); assert.equal(u(r, 'b0').brk, CREATURES.cerberus.brk);
+});
+test('a creature that recovers is steady, so it cannot be broken again before it acts', () => {
+  let s = lay('phoenix@2', 'cerberus@2 golem@4'); u(s, 'b0').brk = 1; let r = hit(s, { a0: { kind: 'basic' } }); r = go(r.state); assert.ok(u(r, 'b0').fx.steady);
+  u(r, 'b0').brk = 1; r = hit(r.state, { a0: { kind: 'basic' } }); assert.equal(u(r, 'b0').broken, false); assert.equal(u(r, 'b0').brk, 1); r = go(r.state); assert.equal(u(r, 'b0').fx.steady, undefined);
+  r = hit(r.state, { a0: { kind: 'basic' } }); assert.equal(u(r, 'b0').broken, true, 'fair game again');
+});
+test('a joint attack takes one stud from a creature, but one per member from a boss', () => {
+  const place = { a1: { lane: 2, lead: 'a0' } }; let r = hit(lay('phoenix@2 hydra@0', 'cerberus@2'), { a0: { kind: 'basic' } }, { place }); assert.equal(u(r, 'b0').brk, CREATURES.cerberus.brk - 1);
+  const s = E.createBattle({ teams: [[{ id: 'phoenix', lane: 2 }, { id: 'hydra', lane: 0 }, { id: 'dragon', lane: 4 }, { id: 'yeti', lane: null }], null], seed: 5, mode: 'rush' }), boss = E.active(s, 1)[0]; boss.id = 'leviathan'; boss.brk = 7;
+  r = hit(s, { a0: { kind: 'basic' } }, { place }); assert.equal(E.active(r.state, 1)[0].brk, 5);
 });
 test('hits away from the weak spot leave the break bar alone, and broken creatures take more', () => {
   const r = hit(lay('phoenix@2', 'dragon@2'), { a0: { kind: 'basic' } }); assert.equal(u(r, 'b0').brk, CREATURES.dragon.brk);
@@ -205,9 +215,9 @@ test('Kelpie, Centaur and Banshee', () => {
 test('help aimed at an ally who falls first goes to the helper', () => {
   const s = lay('dragon@0 caladrius@4', 'sphinx@4 yeti@0'); Object.assign(u(s, 'a0'), { hp: 5, atkLane: 0 }); const r = go(s, { a0: { kind: 'basic' }, a1: { kind: 'skill', target: 'a0' } }); assert.equal(u(r, 'a0').ko, true); assert.equal(u(r, 'a0').hp, 0);
 });
-test('who goes first is an even coin flip in battles and waves, and the player starts a boss rush', () => {
+test('who goes first is an even coin flip in battles, and the player starts waves and boss rushes', () => {
   const t = randomTeam(), first = (mode, teams) => { let a = 0; for (let i = 0; i < 4000; i++) a += E.createBattle({ teams, seed: i * 7919 + 13, mode }).active === 0; return a / 4000; };
-  assert.ok(Math.abs(first('duel', [t, t]) - 0.5) < 0.03); assert.ok(Math.abs(first('waves', [t, null]) - 0.5) < 0.03); assert.equal(first('rush', [t, null]), 1);
+  assert.ok(Math.abs(first('duel', [t, t]) - 0.5) < 0.03); assert.equal(first('waves', [t, null]), 1); assert.equal(first('rush', [t, null]), 1);
 });
 test('random orders never crash or leave an illegal field', () => {
   let k = 99; const rand = () => (k = (k * 16807) % 2147483647) / 2147483647;

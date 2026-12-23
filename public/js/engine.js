@@ -13,6 +13,7 @@ export const FX_TEXT = {
   charm: ['Charm', 'Does 20% less damage and cannot hurt Siren'],
   steam: ['Obscured', 'Each attack has a 30% chance to miss'], veil: ['Veiled', 'Attacks on it have a 25% chance to miss'],
   stuck: ['Stuck', 'Cannot swap out or split from a joint attack'], omen: ['Death Omen', 'Takes 25% more damage from every attack'], sure: ['Take Aim', 'Its next attack cannot miss and is always a critical hit'],
+  steady: ['Steady', 'Just recovered, so its break bar cannot drop'],
   might: ['Strengthened', 'Does more damage'], snow: ['Snow Shield', 'Takes 30% less damage'], guard: ['Harden', '40% more physical and special defense'],
   aloft: ['Ascended', 'Takes 30% less damage and ignores harmful ground effects'], twin: ['Two bodies', 'Strikes twice and takes 30% less damage'],
   unseen: ['Rarely Seen', 'Takes half damage'], clay: ['Living Clay', 'Ignores the next harmful effect'],
@@ -35,6 +36,8 @@ export const inLane = (s, side, lane) => active(s, side).filter(u => lanesOf(u).
 export const leaderOf = (s, u) => (u.lead ? get(s, u.lead) : u);
 export const partners = (s, u) => active(s, u.owner).filter(x => x.lead === u.uid);
 export const has = (u, k) => !!u.fx[k];
+// A broken creature cannot act, but it can still walk to another lane.
+export const canMove = u => !u.ko && u.lane != null && !has(u, 'stone');
 export const canAct = u => !u.ko && u.lane != null && !u.broken && !has(u, 'stone');
 export const maxPartners = u => 3 - dataOf(u).arrows.length;   // one arrow leads two, two arrows lead one, three cannot lead
 const inField = l => l >= 0 && l < LANES;
@@ -78,10 +81,8 @@ export function createBattle({ teams, seed = 1, first = null, mode = 'duel', dif
   } else {
     s.order = mode === 'rush' ? pickN(s, Object.keys(BOSSES), Object.keys(BOSSES).length) : [null, null, pickN(s, Object.keys(BOSSES), 1)[0]];
     s.waves = s.order.length;
-    // Waves flips a coin too. A boss rush always starts with the player, because the first boss attack has to be shown before it lands.
-    if (mode === 'waves') s.active = s.first = first ?? (rnd(s) < 0.5 ? 0 : 1);
+    // The player always starts against waves and bosses.
     spawnWave(s);
-    if (s.active === 1) for (const u of s.units) if (u.owner === 0) u.charge = R.secondStart;
   }
   return s;
 }
@@ -196,7 +197,7 @@ export function readyError(s, u, kind) {
 const nearMinotaur = (s, u) => active(s, 1 - u.owner).some(m => m.id === 'minotaur' && !m.broken && Math.abs(m.lane - u.lane) <= 1);
 // Measured from where the creature stood when the turn began.
 export function canReach(s, u, lane) {
-  if (dataOf(u).boss || !canAct(u) || !inField(lane)) return false;
+  if (dataOf(u).boss || !canMove(u) || !inField(lane)) return false;
   if (lane === u.lane) return true;
   if (s.tiles[u.owner][lane].block) return false;
   if (u.id === 'pegasus') return true;
@@ -392,7 +393,8 @@ function strike(T, lead, hits, base, { brk = 0, inflict = [], combo = null, atta
     if (slip && !s.dry && rnd(s) < slip) { row.missed++; continue; }
     const aim = h.by.id === 'centaur' && h.v.dir === dataOf(u).weak ? R.marksman : 0;
     const crit = n > 0 && (sure || (!has(h.by, 'blind') && !s.dry && rnd(s) < R.crit + (combo?.crit || 0) + aim)); if (crit) n = Math.round(n * R.critMult);
-    if (n > 0 && h.v.dir === dataOf(u).weak && !has(h.by, 'blind') && !u.broken) {
+    if (n > 0 && h.v.dir === dataOf(u).weak && !has(h.by, 'blind') && !u.broken && !has(u, 'steady') && !(row.spot && !dataOf(u).boss)) {
+      // One attack takes one stud from a creature, however many strike together. Every member counts against a boss.
       u.brk = Math.max(0, u.brk - 1 - (row.spot ? 0 : brk + (combo?.brk || 0))); row.spot = true;
       if (!u.brk) { u.broken = true; row.broke = true; h.by.st.broke++; if (dataOf(u).boss && s.intent?.charge) { row.cancel = !!s.intent.wound; s.intent = null; u.winding = false; } }
     }
@@ -600,7 +602,7 @@ function endOfTurn(T, wasBroken) {
   for (const t of s.tiles[side]) for (const k of Object.keys(t)) if (--t[k].left <= 0) delete t[k];
   for (const u of s.units) if (u.owner === side) for (const k of ['skill', 'special', 'joint']) if (u.cd[k]) u.cd[k]--;
   if (s.swapCd[side]) s.swapCd[side]--;
-  for (const u of wasBroken) if (!u.ko && u.broken) { u.broken = false; u.brk = dataOf(u).brk; ev({ kind: 'recover', text: `@${u.uid} recovers and its break bar refills.`, tiles: u.lane == null ? [] : [{ side, lane: u.lane }] }); }
+  for (const u of wasBroken) if (!u.ko && u.broken) { u.broken = false; u.brk = dataOf(u).brk; if (!dataOf(u).boss) u.fx.steady = { left: 1 }; ev({ kind: 'recover', text: `@${u.uid} recovers and its break bar refills.${dataOf(u).boss ? '' : ' It is steady until its next turn ends.'}`, tiles: u.lane == null ? [] : [{ side, lane: u.lane }] }); }
   if (bossOf(s, 1) && side === 1 && !(s.intent?.wound)) setIntent(s);
 }
 function finish(T) {
