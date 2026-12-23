@@ -66,12 +66,12 @@ function makeUnit(id, uid, owner, lane, scale = 1) {
   return u;
 }
 // Everything that lands on a creature or lane, in order, until the next event carries it to the screen.
-//   { uid or null, side, lane, text, tone: good, bad or ground }
+//   { uid or null, side, lane, text, tone: good, bad or ground, fx: the effect, if it is one }
 let news = [];
-const note = (u, text, tone) => { if (!u.ko && u.lane != null) news.push({ uid: u.uid, side: u.owner, lane: u.lane, text, tone }); };
-const noteFx = (u, k) => note(u, FX_TEXT[k][0], HARMFUL.includes(k) ? 'bad' : 'good');
+const note = (u, text, tone, fx) => { if (!u.ko && u.lane != null) news.push({ uid: u.uid, side: u.owner, lane: u.lane, text, tone, fx }); };
+const noteFx = (u, k) => note(u, FX_TEXT[k][0], HARMFUL.includes(k) ? 'bad' : 'good', k);
 // Takes an effect away, and says so. Losing a harmful one is good news.
-function shed(u, k) { if (!u.fx[k]) return; delete u.fx[k]; note(u, `${FX_TEXT[k][0]} removed`, HARMFUL.includes(k) ? 'good' : 'bad'); }
+function shed(u, k) { if (!u.fx[k]) return; delete u.fx[k]; note(u, `${FX_TEXT[k][0]} removed`, HARMFUL.includes(k) ? 'good' : 'bad', k); }
 const GROUND_NAME = { fire: 'Fire', ice: 'Ice', puddle: 'Puddle', light: 'Bright light', dark: 'Darkness', block: 'Walled off' };
 function enter(u) {
   u.lastLane = u.lane; u.hoard = 0; u.atkLane = null;
