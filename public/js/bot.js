@@ -17,7 +17,7 @@ function hitValue(s, a, v, power, opt, brk = 0) {
   return x;
 }
 const SUPPORT = {
-  phoenix: (s, u) => 34 + (u.hp / u.max < 0.7 ? 14 : 0), minotaur: () => 22, hydra: (s, u) => Math.min(u.max * 0.15, u.max - u.hp) * 1.1 + 12, thunderbird: () => 44, golem: () => 36,
+  phoenix: (s, u) => 34 + (u.hp / u.max < 0.7 ? 14 : 0), minotaur: () => 22, hydra: (s, u) => Math.min(u.max * 0.15, u.max - u.hp) * 1.1 + 12, thunderbird: () => 44, golem: () => 36, centaur: (s, u) => (E.has(u, 'sure') ? 0 : 40),
 };
 export function bestAct(s, u, lane = u.lane) {
   const d = E.dataOf(u), foe = 1 - u.owner, out = [];
@@ -25,11 +25,15 @@ export function bestAct(s, u, lane = u.lane) {
     if (E.readyError(s, u, kind)) continue;
     const mv = d[kind];
     if (mv.power) {
-      const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v) => n + hitValue(s, u, v, mv.power * (mv.aloftMult && E.has(u, 'aloft') ? 1.3 : 1) * (E.has(u, 'twin') ? 1.5 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0), 0) + (mv.ground ? 8 : 0);
+      const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v) => n + hitValue(s, u, v, E.powerOf(s, u, mv, lane) * E.finisher(mv, v.u) * (E.has(u, 'twin') ? 1.5 : 1) * (E.has(u, 'sure') ? 1.4 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0) + (mv.leech ? 15 : 0) + (mv.drain ? Math.min(mv.drain, v.u.charge) * 0.4 : 0), 0) + (mv.ground ? 8 : 0);
       if (mv.aim === 'pick') for (let l = 0; l < LANES; l++) out.push({ kind, target: l, v: score([l]) });
       else if (mv.aim === 'random3') out.push({ kind, v: score([0, 1, 2, 3, 4]) * 0.6 });
       else out.push({ kind, v: score(E.aimLanes(u, mv, null, lane)) });
       if (kind === 'special') out.at(-1).v *= 1;   // specials are strong enough to win on their own numbers
+    } else if (mv.mark) {
+      for (let l = 0; l < LANES; l++) { const v = E.inLane(s, foe, l)[0]; if (v && !E.has(v, 'omen')) out.push({ kind, target: l, v: 30 + Math.min(v.hp, 200) * 0.06 }); }
+    } else if (mv.aim === 'ally' && mv.heal) {
+      const t = E.active(s, u.owner).sort((a, b) => (b.max - b.hp) - (a.max - a.hp))[0]; out.push({ kind, target: t.uid, v: Math.min(t.max * mv.heal, t.max - t.hp) * 0.9 + (E.HARMFUL.some(k => E.has(t, k)) ? 10 : 0) });
     } else if (mv.aim === 'near') {
       const near = E.active(s, u.owner).filter(x => Math.abs(x.lane - lane) <= 1 || x === u);
       const v = mv.heal ? near.reduce((n, x) => n + Math.min(x.max * mv.heal, x.max - x.hp), 0) : near.length * (mv.buff[0] === 'might' ? 26 : 20);
@@ -45,9 +49,9 @@ export function bestAct(s, u, lane = u.lane) {
   return out.sort((a, b) => b.v - a.v)[0];
 }
 // Roughly what a joint attack's extra effect is worth, in HP.
-const FX_WORTH = { burn: 12, shock: 12, weaken: 11, blind: 14, steam: 16, defDown: 12, rooted: 8, curse: 10 };
+const FX_WORTH = { burn: 12, shock: 12, weaken: 11, blind: 14, steam: 16, defDown: 12, rooted: 8, curse: 10, stuck: 3 };
 function comboValue(s, x, members, vs) {
-  let v = (x.gain || 0) * 0.4 * members.length + (x.hasten || 0) * 6 + (x.ground ? 8 : 0) + (x.buff ? 18 : 0) + (x.buff2 ? 14 : 0);
+  let v = (x.gain || 0) * 0.4 * members.length + (x.hasten || 0) * 6 + (x.ground ? 8 : 0) + (x.own ? 10 : 0) + (x.buff ? 18 : 0) + (x.buff2 ? 14 : 0);
   for (const { u } of vs) { for (const [k, n] of x.inflict || []) v += FX_WORTH[k] * (1 + (n - 1) * 0.6); v += Math.min(x.drain || 0, u.charge) * 0.5 + (x.strip && ['might', 'snow', 'guard', 'aloft', 'twin'].some(k => u.fx[k]) ? 15 : 0); }
   if (x.heal) v += Math.min(60 * x.heal, members.reduce((n, a) => n + a.max - a.hp, 0));
   if (x.healAll) v += E.active(s, members[0].owner).reduce((n, a) => n + Math.min(a.max * x.healAll, a.max - a.hp), 0);
@@ -58,7 +62,8 @@ function danger(s, u, lane) {
   let n = 0;
   for (const e of E.active(s, 1 - u.owner)) if (!E.dataOf(e).boss && E.canAct(e) && E.aimLanes(e, E.moveOf(e, 'basic')).includes(lane)) n += E.damageOf(s, e, u, E.moveOf(e, 'basic').power) * (E.sideOfHit(e.lane, lane) === E.dataOf(u).weak ? 1.3 : 1);
   const t = s.tiles[u.owner][lane];
-  if (t.fire && E.dataOf(u).type !== 'Fire') n += 90; if (t.ice && u.id !== 'yeti') n += 60;
+  if (t.fire && E.dataOf(u).type !== 'Fire') n += 90; if (t.ice && u.id !== 'yeti') n += 60; if (t.dark && E.dataOf(u).type !== 'Dark') n += 45; if (t.light) n -= Math.min(40, u.max - u.hp);
+  if (u.id === 'pegasus') n -= t.fire ? 90 : t.ice ? 60 : t.dark ? 45 : 0;
   const it = s.intent;
   if (it && u.owner === 0 && it.kind === 'cols' && it.lanes.includes(lane)) n += it.charge && !it.wound ? 150 : 420;
   if (E.inLane(s, 1 - u.owner, lane).some(x => x.id === 'medusa')) n += 25;
@@ -108,7 +113,9 @@ export function botOrders(s, level = s.difficulty || 'normal', rand = Math.rando
     if (!best || v > best.v) best = { v, place, act };
   }
   us.forEach((u, i) => { [u.lane, u.lead] = keep[i]; }); foes.forEach((f, i) => { f.lane = stood[i]; });
-  const orders = { place: best?.place || {}, act: best?.act || {}, swap: null };
+  // Nothing legal to rearrange, so stay put and swing.
+  if (!best) best = { place: {}, act: Object.fromEntries(us.filter(u => E.canAct(u) && !u.lead).map(u => [u.uid, { kind: 'basic' }])) };
+  const orders = { place: best.place, act: best.act, swap: null };
   // Pull out a badly hurt creature when the reserve is healthy.
   const res = E.reserve(s, side)[0], weak = us.filter(u => !u.lead && !Object.values(orders.place).some(p => p.lead === u.uid) && !orders.place[u.uid]?.lead && E.canSwap(s, u) && u.hp / u.max < 0.28 && u.charge < R.full).sort((a, b) => a.hp - b.hp)[0];
   if (res && weak && res.hp / res.max > 0.6) {

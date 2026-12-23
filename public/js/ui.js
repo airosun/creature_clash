@@ -242,7 +242,7 @@ function forecast() {
   return out;
 }
 const actOrder = (s, p) => { const o = {}; let n = 0; for (const l of LANES) { const u = E.inLane(s, p, l).find(x => !x.lead); if (u && !E.dataOf(u).boss) o[u.uid] = ++n; } return o; };
-const aimWord = { pick: 'Tap an enemy lane to aim.', ally: 'Tap the ally to strengthen.', maze: 'Tap up to 2 open enemy lanes.' };
+const aimWord = { pick: 'Tap an enemy lane to aim.', ally: 'Tap the ally to help.', maze: 'Tap up to 2 open enemy lanes.' };
 
 function planParts() {
   const s = G.state, p = side(), m = fieldNow(), us = E.active(m, p).sort((a, b) => a.lane - b.lane || (a.lead ? 1 : -1));
@@ -255,7 +255,7 @@ function planParts() {
   // A trio may strike with a different type in each lane, so color each lane by the type it will use.
   const joint = E.partners(m, doer).length ? E.jointOf(m, doer).combo : null, typeAt = l => (joint && E.jointType(joint, E.inLane(m, foe, l)[0] && E.dataOf(E.inLane(m, foe, l)[0]).type)) || E.dataOf(doer).type;
   if (dm && E.canAct(doer)) {
-    lanes = dm.aim === 'random3' ? [] : dm.aim === 'maze' ? act.target || [] : dm.power ? E.aimLanes(doer, dm, act.target) : [];
+    lanes = dm.aim === 'random3' ? [] : dm.aim === 'maze' ? act.target || [] : dm.power || dm.aim === 'pick' ? E.aimLanes(doer, dm, act.target) : [];
     if (dm.aim === 'pick' || dm.aim === 'maze') for (const l of LANES) if (dm.aim === 'pick' || !E.inLane(m, foe, l).length) marks[`${foe}-${l}`] = { cls: 'pickable' };
     if (dm.aim === 'ally') for (const x of us) marks[`${p}-${x.lane}`] = { cls: act.target === x.uid ? 'aim aim-Sky' : 'pickable' };
     for (const l of lanes) marks[`${foe}-${l}`] = { cls: `aim aim-${typeAt(l)}`, badge: dm.aim === 'maze' ? 'Wall' : '' };
@@ -282,7 +282,8 @@ function planPanel(x) {
     info = !E.canAct(L) ? `<p class="do">${E.nameOf(L)} is leading but ${L.broken ? 'is broken' : 'is stone'}, so this group cannot attack.</p><p>Split ${E.nameOf(u)} off to act this turn.</p>` : j.combo ? `<p class="do">${j.combo.name}. ${typeTag(used)} attack</p>${j.wait ? `<p><b>${cap(waitWord(j.wait))}.</b> Until then it does damage only.</p>` : `<p>${comboText(j.combo)} Then the effect recharges for ${j.combo.trio ? RULES.trioCd : RULES.jointCd} turns.</p>`}<p class="hint">Uses ${E.nameOf(L)}'s arrows and ${E.statOf(L) === 'p' ? 'physical' : 'special'} attack. Enemy hits on this lane hit ${j.members.length > 2 ? 'all of them' : 'both'}.</p>` : '<p class="do">Its partner cannot act, so it attacks alone.</p>';
   } else if (mv) info = `<p class="do">${mv.name}. ${a.target == null && aimWord[mv.aim] || moveFacts(mv)}</p><p>${mv.text || `${E.statOf(u) === 'p' ? 'Physical' : 'Special'} ${d.type} attack.`}</p>`;
   else info = `<p class="do">Pick a move for ${E.nameOf(u)}, or drag it to another lane.</p>`;
-  if (able && !lead && u.fx.rooted) info += '<p>Held: it cannot change lanes this turn.</p>';
+  if (able && u.fx.stuck) info += '<p>Stuck: it cannot swap out or split from a partner this turn.</p>';
+  if (able && !lead && u.fx.rooted && u.id !== 'pegasus') info += '<p>Held: it cannot change lanes this turn.</p>';
   info += `<div class="more"><p><b>${d.ability.name}.</b> ${d.ability.text}</p>${fxList(u).length ? `<ul class="fxs">${fxList(u).map(k => `<li><b>${E.FX_TEXT[k][0]}.</b> ${E.FX_TEXT[k][1]}.</li>`).join('')}</ul>` : ''}<p class="hint">Attacks ${arrowText(d)} with ${d.stat === 'p' ? 'physical' : 'special'} attack. Weak spot: ${d.weak}. Hold any creature to see its stats.</p></div>`;
   const waiting = us.filter(y => E.canAct(y) && !y.lead && !legalOrders().act[y.uid]).length;
   return `<h2>Round ${s.round}. ${two() ? `${sideName(p)}'s turn` : 'Your turn'}</h2>

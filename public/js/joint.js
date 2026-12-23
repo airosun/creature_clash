@@ -20,7 +20,7 @@ export const PAIRS = {
     Fire: { name: 'Inferno', mult: 1.15, inflict: [['burn', 2]] },
     Earth: { name: 'Magma Flow', inflict: [['defDown', 2]] },
     Sky: { name: 'Firestorm', splash: 0.3, inflict: [['burn', 1]] },
-    Light: { name: 'Solar Flare', ground: ['light', 3], inflict: [['blind', 1]] },
+    Light: { name: 'Solar Flare', own: ['light', 3], inflict: [['blind', 1]] },
     Dark: { name: 'Hellfire', ground: ['fire', 3], hell: true },
   },
   Earth: {
@@ -41,7 +41,7 @@ export const PAIRS = {
   },
   Light: {
     Water: { name: 'Rainbow', heal: 0.2, cleanse: true },
-    Fire: { name: 'Sunfire', ground: ['light', 3], inflict: [['burn', 2]] },
+    Fire: { name: 'Sunfire', own: ['light', 3], inflict: [['burn', 2]] },
     Earth: { name: 'Prism', bounce: 0.4 },
     Sky: { name: 'Daybreak', buff: ['might', 1, 0.2] },
     Light: { name: 'Judgment', mult: 1.1, strip: true },
@@ -109,6 +109,7 @@ export function comboText(x) {
   if (x.splash) p.push(`${pct(x.splash)} of the damage spreads to the lanes beside`);
   if (x.bounce) p.push(`${pct(x.bounce)} of the damage bounces to one other enemy`);
   if (x.ground) p.push(`the lanes hit${x.spread ? ' and the lanes beside them' : ''} ${x.hell ? 'burn with hell fire' : GROUND[x.ground[0]]} for ${turns(x.ground[1])}`);
+  if (x.own) p.push(`the attackers' lane ${{ light: 'fills with bright light', dark: 'fills with darkness' }[x.own[0]]} for ${turns(x.own[1])}`);
   if (x.heal) p.push(`heals the attackers for ${pct(x.heal)} of the damage`);
   if (x.healAll) p.push(`heals every ally on the field by ${pct(x.healAll)} of its max HP`);
   if (x.cleanse) p.push('clears harmful effects from the attackers');

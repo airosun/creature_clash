@@ -138,6 +138,8 @@ const bites = (S, foe, q, color, times, hold = 0) => async () => {
 };
 
 // One entry per move. a = actor's {p, q, c}, foe = enemy side, t = target squares in order.
+// An arrow pointing up, the way crescents and shards do, so it can turn to face its target.
+const ARROW_SVG = '<svg viewBox="0 0 100 100"><path d="M50 96V16M50 4L34 30h32zM50 96l-14-14M50 96l14-14M50 84l-14-14M50 84l14-14" fill="#4a3420" stroke="#4a3420" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const MOVE = {
   fireBreath: async (S, a, foe, t) => {
     const jobs = [];
@@ -224,9 +226,24 @@ const MOVE = {
   viperHiss: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, i) => [-.3, .3].map((w, k) => S.line([a.c, S.at(foe, q)], '#4c7a3a', 9, { ms: 240, hold: 80, wobble: w, delay: (i * 2 + k) * 90 })))); await Promise.all(t.map(q => bites(S, foe, q, COLOR.Dark, 1)())); },
   shrillNote: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, i) => [0, 1, 2].map(k => { const c = S.at(foe, q); return S.shoot(a.c, { x: c.x + (k - 1) * c.w * .2, y: c.y }, `<span class="c-notes">${raw('notes', '')}</span>`, a.c.h * .3, 460, { delay: (i + k * 2) * 80, spin: 30 }); }))); await S.burst(foe, t, COLOR.Dark, .8); },
   sunGlare: async (S, a, foe, t) => { S.pop(a.p, a.q, icon('Light'), GROW, 520, .8); await Promise.all(t.map((q, i) => { S.wait(260 + i * 110).then(() => S.pop(foe, q, '<div class="flash"></div>', GROW, 380, 1.1)); return S.line([a.c, S.at(foe, q)], '#fff2b8', 20, { ms: 190, hold: 200, delay: 120 + i * 110, edge: '#e2ac2b' }); })); },
+  hoofStrike: (S, a, foe, t) => S.lunge([a.p, a.q], S.mid(foe, t), async () => { await S.burst(foe, t, COLOR.Sky, .8, 60); await S.burst(foe, t, COLOR.Sky, 1, 60); }),
+  updraft: async (S, a, foe, t, ev) => { await Promise.all(ev.tiles.flatMap(q => { const c = S.at(a.p, q); return [0, 1, 2].map(i => { const d = S.put(SHAPE.crescent('#bfe9ea'), c.x, c.y + c.h * .3, c.w * .8, c.h * .3); d.style.opacity = 0; return S.run(d, [{ transform: 'translateY(0) scale(.7)', opacity: 0 }, { opacity: .95, offset: .4 }, { transform: `translateY(${-c.h * .8}px) scale(1.15)`, opacity: 0 }], 620, { delay: i * 130 }); }); })); },
+  boltOfZeus: async (S, a, foe, t) => { await S.pop(a.p, a.q, SHAPE.bolt(), GROW, 300, 1); for (let i = 0; i < 3; i++) { S.pop(foe, t[0], '<div class="flash"></div>', [{ opacity: 0 }, { opacity: .9, offset: .2 }, { opacity: 0 }], 260, 1.2); await S.pop(foe, t[0], SHAPE.bolt(), [{ transform: 'translateY(-60%) scale(.8, 1.4)', opacity: 0 }, { transform: 'none', opacity: 1, offset: .4 }, { transform: 'scale(1.2)', opacity: 0 }], 230, 1.1 + i * .2); } },
+  carryOff: (S, a, foe, t) => S.leap([a.p, a.q], S.mid(foe, t), slashes(S, foe, t, COLOR.Sky, 1)),
+  whiteWing: async (S, a, foe, t) => { await S.fall(foe, t, SHAPE.feather('#ffffff'), a.c.h * .42, { each: 4, ms: 560, gap: 45, spin: 90 }); await S.burst(foe, t, COLOR.Light, .8); },
+  flightToSun: async (S, a, foe, t) => { S.pop(a.p, a.q, icon('Light'), GROW, 700, 1.4); await S.leap([a.p, a.q], S.mid(foe, t), () => Promise.all(t.map(q => S.pop(foe, q, '<div class="flash"></div>', GROW, 460, 1.4)))); },
+  rollSun: async (S, a, foe, t) => { await S.shoot(a.c, S.at(foe, t[0]), icon('Light'), a.c.h * .7, 560, { spin: 720 }); await S.burst(foe, t, COLOR.Light, 1.15); },
+  pillarOfFire: async (S, a, foe, t) => { const c = S.at(foe, t[0]); await Promise.all([0, 1, 2, 3].map(i => { const d = S.put(icon('Fire'), c.x + (i % 2 - .5) * c.w * .3, c.y + c.h * .35, c.h * .55); d.style.opacity = 0; return S.run(d, [{ transform: 'translateY(40%) scale(.5)', opacity: 0 }, { opacity: 1, offset: .35 }, { transform: `translateY(${-c.h * .7}px) scale(1.4, 1.8)`, opacity: 0 }], 620, { delay: i * 110 }); })); await S.burst(foe, t, COLOR.Fire, 1.2); },
+  arrowShot: async (S, a, foe, t) => { await Promise.all(t.map((q, i) => S.shoot(a.c, S.at(foe, q), ARROW_SVG, a.c.h * .5, 260, { delay: i * 120, face: true }).then(() => S.burst(foe, [q], COLOR.Earth, .75)))); },
+  takeAim: async (S, a) => { await S.pop(a.p, a.q, SHAPE.ring('#b3261e'), [{ transform: 'scale(1.8) rotate(0)', opacity: 0 }, { transform: 'scale(.7) rotate(90deg)', opacity: 1, offset: .7 }, { transform: 'scale(.75) rotate(90deg)', opacity: 0 }], 760, 1.1); },
+  rainOfArrows: async (S, a, foe, t) => { await S.shoot(a.c, { x: a.c.x, y: a.c.y + (a.up ? -1 : 1) * a.c.h }, ARROW_SVG, a.c.h * .5, 260, { face: true }); await S.fall(foe, t, `<div style="rotate:180deg;height:100%">${ARROW_SVG}</div>`, a.c.h * .4, { each: 3, ms: 420, gap: 32 }); },
+  wail: async (S, a, foe, t) => { await Promise.all(t.flatMap((q, k) => [0, 1, 2].map(i => S.shoot(a.c, S.at(foe, q), SHAPE.crescent(COLOR.Dark), a.c.w * .45, 460, { delay: i * 110 + k * 40, grow: 2.4, face: true })))); },
+  finalScream: async (S, a, foe, t) => { const m = S.mid(foe, t); await Promise.all([0, 1, 2, 3, 4].map(i => S.shoot(a.c, m, SHAPE.crescent(COLOR.Dark), a.c.w * .55, 520, { delay: i * 90, grow: 5, face: true }))); await S.burst(foe, t, COLOR.Dark, 1.1); },
 };
 // Which animation each creature's move uses.
 const USE = {
+  pegasus: 'hoofStrike updraft boltOfZeus', harpy: 'clawStrike carryOff windScythe', caladrius: 'whiteWing healingGlow flightToSun', scarab: 'tackle rollSun rasEmpowerment',
+  ifrit: 'fireBreath hellFlame pillarOfFire', kelpie: 'tripleBite breachAttack abyss', centaur: 'arrowShot takeAim rainOfArrows', banshee: 'wail curse finalScream',
   dragon: 'fireBreath fireBall scorchedSky', kraken: 'tentacleLash inkShot abyss', cerberus: 'tripleBite clampDown hellFlame', phoenix: 'fieryFeathers ascend phoenixDive',
   griffin: 'clawStrike screech windScythe', minotaur: 'hornStrike maze monstrousStrike', medusa: 'viperHiss confuse petrify', unicorn: 'lightRay healingGlow radiance',
   hydra: 'waterGun newHead breachAttack', thunderbird: 'electroBlast electrify energyFeathers', sphinx: 'sunGlare curse rasEmpowerment', cyclops: 'slam tackle charge',

@@ -33,12 +33,12 @@ export const RULES = {
   joint: 1.1, partner: 0.8,            // each partner adds 10% to everyone; see joint.js for the attacks
   jointCd: 2, trioCd: 3,              // turns a creature waits before it can take part in another joint attack effect
   // ground
-  fire: 20, ice: 12, iceGain: 0.5, puddle: 1.25, glow: 1.25,
+  fire: 20, ice: 12, iceGain: 0.5, puddle: 1.25, glow: 1.25, lightHeal: 15, darkMiss: 0.20,
   // effects
-  burn: 14, shock: 15, defDown: 0.8, weaken: 0.8, blind: 0.8, steam: 0.30, veil: 0.25, guard: 1.4, snow: 0.7, aloft: 0.7,
+  burn: 14, shock: 15, defDown: 0.8, weaken: 0.8, blind: 0.8, steam: 0.30, veil: 0.25, omen: 1.25, guard: 1.4, snow: 0.7, aloft: 0.7,
   // abilities
   hoardStep: 0.10, hoardMax: 3, gatekeeper: 0.08, rebirth: 0.25, treasureGuard: 0.8, hydraStep: 0.10,
-  storm: 20, riddle: 20, straight: 1.25, slant: 0.85, unseen: 0.5,
+  storm: 20, riddle: 20, straight: 1.25, slant: 0.85, unseen: 0.5, sickness: 0.05, smokeless: 1.25, marksman: 0.40, wail: 30,
 };
 
 const L = -1, F = 0, R = 1;
@@ -50,7 +50,7 @@ const mv = (name, power, aim, cd, text, extra = {}) => ({ name, power, aim, cd, 
 const c = (name, type, arrows, weak, brk, [hp, pa, sa, pd, sd], ability, basic, skill, special) => ({ name, type, arrows, weak, brk, hp, pa, sa, pd, sd, ability: { name: ability[0], text: ability[1] }, basic, skill, special });
 
 export const CREATURES = {
-  dragon: c('Dragon', 'Fire', [L, F], 'right', 4, [330, 110, 116, 111, 96],
+  dragon: c('Dragon', 'Fire', [L, F], 'right', 4, [325, 108, 114, 110, 95],
     ['Hoard', 'Does 10% more damage for each turn in a row it stays in the same lane, up to 30%.'],
     { name: 'Fire Breath' },
     mv('Fire Ball', 48, 'wide', 3, 'The lanes hit burn for 2 turns.', { ground: ['fire', 2] }),
@@ -68,7 +68,7 @@ export const CREATURES = {
   phoenix: c('Phoenix', 'Fire', [F], 'left', 2, [305, 75, 132, 85, 104],
     ['Rebirth', 'The first time it is knocked out, it returns at once with 25% HP.'],
     { name: 'Fiery Feathers', hits: 2 },
-    mv('Ascend', 0, 'self', 3, 'For 2 turns, takes 30% less damage and ignores ground effects. Charges its special by 25.', { self: [['aloft', 2]], gain: 25 }),
+    mv('Ascend', 0, 'self', 3, 'For 2 turns, takes 30% less damage and ignores harmful ground effects. Charges its special by 25.', { self: [['aloft', 2]], gain: 25 }),
     mv('Phoenix Dive', 150, 'pick', 3, 'The lane burns for 2 turns. 30% stronger while Ascended.', { ground: ['fire', 2], aloftMult: 1.3 })),
   griffin: c('Griffin', 'Sky', [L, R], 'center', 3, [330, 130, 85, 100, 94],
     ['Treasure Guard', 'Allies in the lanes beside Griffin take 20% less damage.'],
@@ -125,11 +125,51 @@ export const CREATURES = {
     { name: 'Fire Tails', hits: 3 },
     mv('Sparking Embers', 55, 'random3', 2, 'Burns creatures hit for 2 turns.', { inflict: [['burn', 2]] }),
     mv('Ignition', 60, 'all', 3, 'Sets 3 random enemy lanes on fire for 2 turns.', { igniteRandom: 3 })),
-  siren: c('Siren', 'Dark', [L, R], 'center', 3, [330, 55, 141, 93, 118],
+  siren: c('Siren', 'Dark', [L, R], 'center', 3, [340, 55, 143, 95, 119],
     ['Luring Song', 'After your side moves, the closest enemy that is not facing Siren is pulled one lane toward her, if that lane is open.'],
     { name: 'Shrill Note' },
     mv('Enhance', 0, 'near', 3, 'Siren and allies in the lanes beside her do 25% more damage for 2 turns.', { buff: ['might', 2, 0.25] }),
     mv('Charm', 95, 'wide', 3, 'For 2 turns, creatures hit do 20% less damage and cannot hurt Siren at all. Her lane fills with darkness for 3 turns.', { inflict: [['charm', 2]], ownGround: ['dark', 3] })),
+  pegasus: c('Pegasus', 'Sky', [L, F], 'center', 2, [365, 144, 90, 104, 110],
+    ['Take Wing', 'Can always move to any open lane, even when held or near Minotaur. Harmful ground effects never touch it.'],
+    { name: 'Hoof Strike', hits: 2 },
+    mv('Updraft', 0, 'near', 3, 'Attacks on Pegasus and allies in the lanes beside it have a 25% chance to miss until your next turn ends.', { buff: ['veil', 1] }),
+    mv('Bolt of Zeus', 130, 'pick', 3, 'Shocks the creature hit for 2 turns.', { inflict: [['shock', 2]] })),
+  harpy: c('Harpy', 'Sky', [L, R], 'right', 2, [345, 136, 80, 98, 100],
+    ['Snatch', 'Steals one helpful effect from each creature it hits.'],
+    { name: 'Talon Rake', hits: 2 },
+    mv('Carry Off', 60, 'arrows', 3, 'Drops each creature hit in the nearest open lane, where it cannot move next turn.', { carry: true, inflict: [['rooted', 1]] }),
+    mv('Feeding Frenzy', 125, 'diag', 3, 'Heals Harpy for 30% of the damage.', { leech: 0.3 })),
+  caladrius: c('Caladrius', 'Light', [F], 'left', 2, [335, 60, 129, 93, 122],
+    ['Take the Sickness', 'Harmful effects meant for allies in the lanes beside it land on Caladrius instead, and each one heals it for 5% of its max HP.'],
+    { name: 'White Wing' },
+    mv('Mending Song', 0, 'ally', 3, 'Heals one ally, or itself, for 30% of its max HP and clears its harmful effects.', { heal: 0.3, cleanse: true }),
+    mv('Flight to the Sun', 100, 'wide', 3, 'Passes all of its own harmful effects to the creatures hit.', { passOn: true })),
+  scarab: c('Golden Scarab', 'Light', [F, R], 'center', 4, [330, 118, 75, 118, 92],
+    ['Rising Sun', 'The lane it ends its turn in fills with bright light until the end of its next turn.'],
+    { name: 'Shell Bash' },
+    mv('Roll the Sun', 75, 'front', 2, "Golden Scarab's lane fills with bright light for 2 turns.", { ownGround: ['light', 2] }),
+    mv('Solar Crash', 110, 'wide', 3, '30% stronger while Golden Scarab stands in bright light.', { litMult: 1.3 })),
+  ifrit: c('Ifrit', 'Fire', [F], 'right', 3, [330, 85, 124, 98, 100],
+    ['Smokeless Fire', 'Does 25% more damage to creatures that are burned or standing in fire.'],
+    { name: 'Flame Lash' },
+    mv('Scorch', 45, 'wide', 3, 'Burns creatures hit for 2 turns.', { inflict: [['burn', 2]] }),
+    mv('Pillar of Fire', 150, 'pick', 3, 'The lane burns for 3 turns.', { ground: ['fire', 3] })),
+  kelpie: c('Kelpie', 'Water', [L, F, R], 'left', 3, [325, 117, 90, 100, 94],
+    ['Sticky Mane', 'Creatures it hits cannot swap out or split from a joint attack next turn.'],
+    { name: 'River Bite' },
+    mv('Rising Water', 45, 'wide', 3, 'Leaves puddles on the lanes hit for 2 turns.', { ground: ['puddle', 2] }),
+    mv('Drag to the Depths', 145, 'front', 3, 'Drains 30% special charge from the creature hit.', { drain: 30 })),
+  centaur: c('Centaur', 'Earth', [F, R], 'right', 3, [330, 124, 70, 104, 92],
+    ['Marksman', 'Hits on a weak spot have 40% more chance of a critical hit.'],
+    { name: 'Arrow Shot' },
+    mv('Take Aim', 0, 'self', 3, 'Its next attack cannot miss and is always a critical hit. Charges its special by 20.', { self: [['sure', 2]], gain: 20 }),
+    mv('Rain of Arrows', 66, 'all', 3, 'Takes 1 extra from the break bar when it hits a weak spot.', { brk: 1 })),
+  banshee: c('Banshee', 'Dark', [L, R], 'center', 3, [320, 55, 133, 90, 114],
+    ['Death Wail', 'Its special charges by 30 whenever any creature is knocked out.'],
+    { name: 'Mournful Wail' },
+    mv('Death Omen', 0, 'pick', 3, 'Marks one enemy, which takes 25% more damage from every attack for 2 turns.', { mark: ['omen', 2] }),
+    mv('Final Scream', 95, 'wide', 3, '50% stronger against creatures below a third of their HP.', { finish: 1.5 })),
 };
 
 // Bosses fill the middle 3 lanes, act once per turn and show what they will do next.

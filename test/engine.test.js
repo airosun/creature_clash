@@ -171,6 +171,40 @@ test('bosses fill 3 lanes, show their next move, and breaking them cancels a win
   assert.equal(w.broken, true); assert.equal(r.state.intent, null); assert.equal(w.winding, false); assert.match(r.events.map(e => e.text).join(), /attack is cancelled/);
   const hp = r.state.units.filter(x => x.owner === 0).map(x => x.hp); r = E.resolveTurn(r.state, {}); assert.deepEqual(r.state.units.filter(x => x.owner === 0).map(x => x.hp), hp); assert.ok(r.state.intent, 'recovers and plans again');
 });
+test('bright light heals whoever stands in it, and darkness makes non-Dark creatures miss', () => {
+  let s = lay('golem@2 yeti@0', 'golem@4'); u(s, 'a0').hp = 100; s.tiles[0][2].light = { left: 2 }; let r = go(s); assert.equal(u(r, 'a0').hp, 100 + R.lightHeal); assert.equal(u(r, 'a1').hp, u(r, 'a1').max);
+  const rate = id => { let miss = 0; for (let i = 0; i < 2500; i++) { const x = lay(`${id}@2`, 'dragon@2 yeti@1 yeti@3', i * 7919 + 3); x.tiles[0][2].dark = { left: 2 }; const q = E.resolveTurn(x, { act: B }), hit1 = q.events.find(e => e.kind === 'hit'); if (/misses/.test(hit1.text)) miss++; } return miss / 2500; };
+  assert.ok(Math.abs(rate('minotaur') - R.darkMiss) < 0.03); assert.equal(rate('medusa') , 0); assert.equal(rate('pegasus'), 0, 'Pegasus flies over it');
+  r = hit(lay('phoenix@2 unicorn@0', 'dragon@2'), B, { place: pairUp }); assert.ok(r.state.tiles[0][2].light && !r.state.tiles[1][2].light, 'Solar Flare lights your own lane');
+});
+test('Pegasus and Harpy', () => {
+  let s = lay('pegasus@2 dragon@0', 'minotaur@2'); u(s, 'a0').fx.rooted = { left: 1 }; assert.equal(E.canReach(s, u(s, 'a0'), 4), true); s.tiles[0][4].block = { left: 1 }; assert.equal(E.canReach(s, u(s, 'a0'), 4), false, 'walls still stop it');
+  s = lay('pegasus@2', 'golem@4'); s.tiles[0][2].fire = { left: 2 }; let r = go(s, { a0: { kind: 'skill' } }); assert.equal(u(r, 'a0').hp, u(r, 'a0').max); assert.ok(u(r, 'a0').fx.veil);
+  s = lay('harpy@2', 'golem@1'); u(s, 'b0').fx = { guard: { left: 1 } }; r = hit(s, B); assert.ok(u(r, 'a0').fx.guard && !u(r, 'b0').fx.guard);
+  r = hit(lay('harpy@2', 'dragon@1'), { a0: { kind: 'skill' } }); assert.equal(u(r, 'b0').lane, 0); assert.ok(u(r, 'b0').fx.rooted);
+  s = lay('harpy@2', 'dragon@1 yeti@3'); u(s, 'a0').charge = 100; u(s, 'a0').hp = 100; r = hit(s, { a0: { kind: 'special' } }); assert.ok(u(r, 'a0').hp > 130);
+});
+test('Caladrius takes harmful effects for allies beside it, then passes them on', () => {
+  let s = lay('ifrit@2', 'dragon@2 caladrius@3 yeti@0'); let r = hit(s, { a0: { kind: 'skill' } }); assert.equal(u(r, 'b0').fx.burn, undefined); assert.ok(u(r, 'b1').fx.burn); assert.match(r.events.map(e => e.text).join(), /Take the Sickness/);
+  s = lay('caladrius@2 dragon@0', 'yeti@2'); Object.assign(u(s, 'a0'), { charge: 100, fx: { burn: { left: 2 }, weaken: { left: 2 } } }); r = hit(s, { a0: { kind: 'special' } }); assert.ok(u(r, 'b0').fx.burn && u(r, 'b0').fx.weaken); assert.deepEqual(u(r, 'a0').fx, {});
+  s = lay('caladrius@2 dragon@0', 'yeti@4'); Object.assign(u(s, 'a1'), { hp: 100, fx: { blind: { left: 3 } } }); r = go(s, { a0: { kind: 'skill', target: 'a1' } }); assert.equal(u(r, 'a1').hp, 100 + Math.round(u(r, 'a1').max * 0.3)); assert.equal(u(r, 'a1').fx.blind, undefined);
+});
+test('Golden Scarab and Ifrit', () => {
+  let r = go(lay('scarab@2', 'golem@4')); assert.equal(r.state.tiles[0][2].light.left, 1); r = go(r.state); assert.ok(r.state.tiles[0][2].light, 'lit through the enemy turn'); r = go(r.state); assert.ok(r.state.tiles[0][2].light, 'renewed');
+  let s = lay('scarab@2', 'golem@2'); const mv = CREATURES.scarab.special, dim = E.powerOf(s, u(s, 'a0'), mv); s.tiles[0][2].light = { left: 1 }; assert.ok(Math.abs(E.powerOf(s, u(s, 'a0'), mv) / dim - 1.3) < 1e-9);
+  s = lay('ifrit@2', 'golem@2'); const cold = E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 100); s.tiles[1][2].fire = { left: 1 }; assert.ok(E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 100) > cold); s.tiles[1][2] = {}; u(s, 'b0').fx.burn = { left: 1 }; assert.ok(E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 100) > cold);
+});
+test('Kelpie, Centaur and Banshee', () => {
+  let s = lay('kelpie@2', 'phoenix@2 yeti@2 dragon@4 hydra@r'); u(s, 'b1').lead = 'b0'; let r = hit(s, B); assert.ok(u(r, 'b0').fx.stuck && u(r, 'b1').fx.stuck); assert.equal(E.canSwap(r.state, u(r, 'b0')), false); assert.match(E.placeError(r.state, 1, { b1: { lane: 0, lead: null } }), /stuck/); r = go(r.state); assert.equal(u(r, 'b1').fx.stuck, undefined);
+  s = lay('kelpie@2', 'dragon@2'); u(s, 'a0').charge = 100; u(s, 'b0').charge = 50; r = hit(s, { a0: { kind: 'special' } }); assert.equal(u(r, 'b0').charge, 50 - 30 + R.hurtGain);
+  r = go(lay('centaur@2', 'dragon@2'), { a0: { kind: 'skill' } }); assert.ok(u(r, 'a0').fx.sure); r = go(r.state); s = r.state; s.rng = 5; u(s, 'a0').fx.steam = { left: 3 }; r = go(s, B); const e = r.events.find(x => x.kind === 'hit'); assert.equal(e.dmg[0].crit, true); assert.equal(u(r, 'a0').fx.sure, undefined);
+  s = lay('banshee@2', 'dragon@2 yeti@0'); r = go(s, { a0: { kind: 'skill', target: 2 } }); assert.ok(u(r, 'b0').fx.omen); assert.ok(E.damageOf(r.state, u(r, 'a0'), u(r, 'b0'), 100) > E.damageOf(s, u(s, 'a0'), u(s, 'b0'), 100));
+  s = lay('banshee@4 hydra@2', 'yeti@2 dragon@0'); u(s, 'b0').hp = 1; r = hit(s, { a1: { kind: 'basic' } }); assert.equal(u(r, 'a0').charge, R.wail);
+  assert.equal(E.finisher(CREATURES.banshee.special, { hp: 30, max: 100 }), 1.5); assert.equal(E.finisher(CREATURES.banshee.special, { hp: 40, max: 100 }), 1);
+});
+test('help aimed at an ally who falls first goes to the helper', () => {
+  const s = lay('dragon@0 caladrius@4', 'sphinx@4 yeti@0'); Object.assign(u(s, 'a0'), { hp: 5, atkLane: 0 }); const r = go(s, { a0: { kind: 'basic' }, a1: { kind: 'skill', target: 'a0' } }); assert.equal(u(r, 'a0').ko, true); assert.equal(u(r, 'a0').hp, 0);
+});
 test('random orders never crash or leave an illegal field', () => {
   let k = 99; const rand = () => (k = (k * 16807) % 2147483647) / 2147483647;
   for (let g = 0; g < 250; g++) {
