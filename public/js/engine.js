@@ -6,7 +6,7 @@ import { comboOf } from './joint.js';
 export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam', 'stuck', 'omen', 'venom', 'sleep', 'bitten', 'starved'];
 const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'veil', 'sure', 'drunk', 'sight', 'shape', 'mist', 'kettle', 'regrow', 'braced', 'shelter'];
 export const FX_TEXT = {
-  burn: ['Burn', `${R.burn} damage at the end of its turn`], shock: ['Shock', `${R.shock} damage when it acts`],
+  burn: ['Burn', `${R.burn} damage at the end of its turn. Fire creatures are immune`], shock: ['Shock', `${R.shock} damage when it acts. Sky creatures are immune`],
   rooted: ['Held', 'Cannot change lanes'], blind: ['Blind', '20% less damage, no critical hits, and cannot find weak spots'],
   defDown: ['Defense down', '20% less physical and special defense'], weaken: ['Weakened', 'Does 20% less damage'],
   curse: ['Curse', 'Cannot use its skill or special'], stone: ['Turned to stone', 'Cannot act or move'],
@@ -26,7 +26,7 @@ export const FX_TEXT = {
   unseen: ['Rarely Seen', 'Takes half damage'], clay: ['Living Clay', 'Ignores the next harmful effect'],
 };
 export const LANE_TEXT = {
-  fire: `Fire: ${R.fire} damage to a creature here at the end of its turn. Fire creatures are immune.`, ice: `Ice: ${R.ice} damage at the end of its turn, and its special charges half as fast.`,
+  fire: `Fire: ${R.fire} damage to a creature here at the end of its turn. Fire creatures are immune.`, ice: `Ice: ${R.ice} damage at the end of its turn, except to Water creatures. Its special charges half as fast.`,
   puddle: 'Puddle: Water attacks do 25% more damage to a creature here.', light: `Bright light: heals a creature here for ${R.lightHeal} HP at the end of its turn, but burns Vampire for ${R.sunburn}. Light attacks from or into this lane do 25% more damage.`,
   dark: 'Darkness: attacks made from this lane have a 20% chance to miss, except by Dark creatures and Camazotz. Dark attacks from or into it do 25% more damage.', block: 'Wall: nothing can move in.',
 };
@@ -423,9 +423,12 @@ function boost(s, u, n) { const was = Math.round(u.charge); gain(s, u, n); const
 // Effects Caladrius took for someone else, waiting to be shown after the event that caused them.
 let taken = [];
 const stack = (u, name) => (name === 'venom' ? { n: Math.min(R.venomMax, (u.fx.venom?.n || 0) + 1) } : {});
+// Damage over time never hurts a creature of its own type. Venom has no type.
+const DOT_TYPE = { burn: 'Fire', fire: 'Fire', shock: 'Sky', ice: 'Water' };
+export const immune = (u, k) => !!DOT_TYPE[k] && (dataOf(u).type === DOT_TYPE[k] || (u.id === 'bakeneko' && DOT_TYPE[k] === 'Fire'));
 function addFx(s, u, name, turns, extra = {}) {
   if (HARMFUL.includes(name)) {
-    if ((dataOf(u).boss && ['rooted', 'stone', 'charm', 'curse', 'stuck', 'sleep', 'bitten', 'starved'].includes(name)) || (u.id === 'bakeneko' && name === 'burn')) { note(u, 'Immune', 'good'); return false; }
+    if ((dataOf(u).boss && ['rooted', 'stone', 'charm', 'curse', 'stuck', 'sleep', 'bitten', 'starved'].includes(name)) || immune(u, name)) { note(u, 'Immune', 'good'); return false; }
     const bird = u.id !== 'caladrius' && !dataOf(u).boss && u.lane != null && active(s, u.owner).find(b => b.id === 'caladrius' && canAct(b) && Math.abs(b.lane - u.lane) <= 1);
     if (bird) { bird.fx[name] = { left: Math.max(turns, bird.fx[name]?.left || 0), ...stack(bird, name) }; taken.push([bird, u, name, heal(bird, bird.max * R.sickness, bird, true)]); return false; }
     if (u.fx.clay) { delete u.fx.clay; note(u, 'Living Clay blocks it', 'good'); return false; }
@@ -562,7 +565,7 @@ function jointEffects(T, lead, combo, by, rows, attackers, kos) {
 function acted(T, u, attacked) {
   const { s, ev } = T;
   if (u.ko || u.lane == null) return;
-  if (has(u, 'shock')) { const kos = [], n = hurt(T, u, R.shock, null, kos); ev({ kind: 'effect', text: `Shock costs @${u.uid} ${n} HP.`, tiles: [{ side: u.owner, lane: u.lane }], dmg: [{ uid: u.uid, amount: n, mult: 1 }], type: 'Sky' }); settle(T, kos); }
+  if (has(u, 'shock') && !immune(u, 'shock')) { const kos = [], n = hurt(T, u, R.shock, null, kos); ev({ kind: 'effect', text: `Shock costs @${u.uid} ${n} HP.`, tiles: [{ side: u.owner, lane: u.lane }], dmg: [{ uid: u.uid, amount: n, mult: 1 }], type: 'Sky' }); settle(T, kos); }
   if (attacked && !u.ko) {
     if (u.atkLane === u.lane && active(s, 1 - u.owner).some(x => x.id === 'sphinx' && !x.broken)) { const kos = [], n = hurt(T, u, R.riddle, null, kos); ev({ kind: 'effect', text: `Riddle: @${u.uid} attacked from the same lane twice in a row and loses ${n} HP.`, tiles: [{ side: u.owner, lane: u.lane }], dmg: [{ uid: u.uid, amount: n, mult: 1 }], type: 'Light' }); settle(T, kos); }
     if (!u.ko) u.atkLane = u.lane;
@@ -682,7 +685,7 @@ function support(T, u, mv, target, base) {
   }
   if (mv.trade || mv.copy) {
     const v = inLane(s, foe, target).filter(x => !under(x))[0], at = [{ side: foe, lane: target }]; let how = 'There is nobody there.';
-    if (v && mv.copy) { const as = v.fx.shape?.id || v.id; addFx(s, u, 'shape', mv.copy, { fresh: true, id: as }); how = `It takes the shape of @${v.uid} and becomes ${dataOf(u).type}.`; at.unshift({ side, lane: u.lane }); }
+    if (v && mv.copy) { const as = v.fx.shape?.id || v.id; addFx(s, u, 'shape', mv.copy, { fresh: true, id: as }); for (const k of HARMFUL) if (immune(u, k)) delete u.fx[k]; how = `It takes the shape of @${v.uid} and becomes ${dataOf(u).type}.`; at.unshift({ side, lane: u.lane }); }
     if (v && mv.trade) {
       const groups = active(s, foe).filter(x => !x.lead && !dataOf(x).boss && !under(x)), w = groups.filter(x => x !== v).sort((x, y) => Math.abs(x.lane - v.lane) - Math.abs(y.lane - v.lane) || x.lane - y.lane)[0], all = w ? [v, ...partners(s, v), w, ...partners(s, w)] : [];
       if (dataOf(v).boss || !w) how = `@${v.uid} has nobody to trade with.`;
@@ -741,10 +744,10 @@ function endOfTurn(T, wasBroken) {
     if (u.ko || u.lane == null) continue;
     const t = dataOf(u).boss ? {} : tile(s, u), g = grounded(u), parts = [];
     let n = 0;
-    if (has(u, 'burn')) { n += R.burn; parts.push('its burn'); }
+    if (has(u, 'burn') && !immune(u, 'burn')) { n += R.burn; parts.push('its burn'); }
     if (has(u, 'venom')) { n += R.venom * u.fx.venom.n; parts.push('its venom'); }
-    if (t.fire && g && dataOf(u).type !== 'Fire' && u.id !== 'bakeneko') { n += R.fire; parts.push('the fire'); }
-    if (t.ice && g && u.id !== 'yeti') { n += R.ice; parts.push('the ice'); }
+    if (t.fire && g && !immune(u, 'fire')) { n += R.fire; parts.push('the fire'); }
+    if (t.ice && g && !immune(u, 'ice')) { n += R.ice; parts.push('the ice'); }
     if (n) { const kos = [], lost = hurt(T, u, n, null, kos); ev({ kind: 'effect', text: `@${u.uid} takes ${lost} from ${parts.join(' and ')}.`, tiles: [{ side, lane: u.lane }], dmg: [{ uid: u.uid, amount: lost, mult: 1 }], type: { 'the ice': 'Water', 'its venom': 'Dark' }[parts[0]] || 'Fire', venom: has(u, 'venom'), only: parts.length === 1 }); settle(T, kos); }
   }
   for (const u of active(s, side)) {

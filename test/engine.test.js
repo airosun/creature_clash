@@ -110,7 +110,7 @@ test('trio attacks land with all three and use the best type', () => {
   const r = hit(lay('phoenix@2 hydra@0 thunderbird@4', 'dragon@2'), B, { place: all3 }), e = r.events.find(x => x.joint); assert.equal(e.combo, 'Boiling Tempest'); assert.equal(e.type, 'Water'); assert.equal(e.dmg[0].mult, R.weak); assert.equal(e.joint.length, 3);
 });
 test('joint effects recharge on the creatures, so swapping the leader does not dodge it', () => {
-  let r = hit(lay('phoenix@2 yeti@0 griffin@4', 'dragon@2'), B, { place: pairUp }); assert.ok(u(r, 'b0').fx.steam); assert.equal(u(r, 'a0').cd.joint, R.jointCd); assert.equal(u(r, 'a2').cd.joint, 0);
+  let r = hit(lay('phoenix@2 yeti@0 griffin@4', 'medusa@2'), B, { place: pairUp }); assert.ok(u(r, 'b0').fx.steam); assert.equal(u(r, 'a0').cd.joint, R.jointCd); assert.equal(u(r, 'a2').cd.joint, 0);
   r = go(r.state); u(r, 'b0').fx = {};
   const flip = { a0: { lane: 2, lead: 'a1' }, a1: { lane: 2, lead: null } }, hp = u(r, 'b0').hp;
   r = hit(r.state, { a1: { kind: 'basic' } }, { place: flip }); assert.equal(r.events.find(e => e.joint).combo, 'Scald'); assert.equal(u(r, 'b0').fx.burn, undefined); assert.ok(u(r, 'b0').hp < hp, 'still does damage'); assert.match(r.events.find(e => e.joint).text, /recharging/);
@@ -196,7 +196,7 @@ test('Pegasus and Harpy', () => {
   s = lay('harpy@2', 'dragon@1 yeti@3'); u(s, 'a0').charge = 100; u(s, 'a0').hp = 100; r = hit(s, { a0: { kind: 'special' } }); assert.ok(u(r, 'a0').hp > 130);
 });
 test('Caladrius takes harmful effects for allies beside it, then passes them on', () => {
-  let s = lay('ifrit@2', 'dragon@2 caladrius@3 yeti@0'); let r = hit(s, { a0: { kind: 'skill' } }); assert.equal(u(r, 'b0').fx.burn, undefined); assert.ok(u(r, 'b1').fx.burn); assert.match(r.events.map(e => e.text).join(), /Take the Sickness/);
+  let s = lay('ifrit@2', 'cyclops@2 caladrius@3 yeti@0'); let r = hit(s, { a0: { kind: 'skill' } }); assert.equal(u(r, 'b0').fx.burn, undefined); assert.ok(u(r, 'b1').fx.burn); assert.match(r.events.map(e => e.text).join(), /Take the Sickness/);
   s = lay('caladrius@2 dragon@0', 'yeti@2'); Object.assign(u(s, 'a0'), { charge: 100, fx: { burn: { left: 2 }, weaken: { left: 2 } } }); r = hit(s, { a0: { kind: 'special' } }); assert.ok(u(r, 'b0').fx.burn && u(r, 'b0').fx.weaken); assert.deepEqual(u(r, 'a0').fx, {});
   s = lay('caladrius@2 dragon@0', 'yeti@4'); Object.assign(u(s, 'a1'), { hp: 100, fx: { blind: { left: 3 } } }); r = go(s, { a0: { kind: 'skill', target: 'a1' } }); assert.equal(u(r, 'a1').hp, 100 + Math.round(u(r, 'a1').max * 0.3)); assert.equal(u(r, 'a1').fx.blind, undefined);
 });
@@ -418,4 +418,12 @@ test('Battles with Golem on both sides always finish cleanly', () => {
   let k = 5; const rand = () => (k = (k * 16807) % 2147483647) / 2147483647, T = ['golem', 'dryad', 'harpy', 'cusith'].map((id, i) => ({ id, lane: i < 3 ? i + 1 : null })); let seen = 0;
   for (let i = 0; i < 60; i++) { let s = E.createBattle({ teams: [T, T], seed: i * 91 + 3 }), n = 0; while (s.phase !== 'over' && n++ < 200) { const r = E.resolveTurn(s, botOrders(s, 'hard', rand)); assert.equal(r.error, undefined, r.error); s = r.state; for (const x of s.units.filter(y => y.half)) { seen++; const o = E.get(s, x.half); assert.equal(o.hp, x.hp); assert.ok(!o.ko && o.fx.twin); } for (const p of [0, 1]) { assert.ok(E.active(s, p).filter(x => !x.half).length <= 3); const L = E.active(s, p).filter(x => !x.lead).map(x => x.lane); assert.equal(new Set(L).size, L.length); } } assert.equal(s.phase, 'over'); assert.equal(s.units.length, 8); }
   assert.ok(seen > 50);
+});
+test('damage over time never hurts a creature of its own type', () => {
+  const idOf = t => Object.keys(CREATURES).find(k => CREATURES[k].type === t && !['golem', 'caladrius', 'bakeneko'].includes(k));
+  for (const [k, t] of [['burn', 'Fire'], ['shock', 'Sky']]) for (const x of Object.keys(TYPES)) assert.equal(E.immune({ id: idOf(x), fx: {} }, k), x === t, `${k} on ${x}`);
+  let r = act(lay('ifrit@2', 'dragon@2 yeti@1'), 'skill'); assert.ok(!u(r, 'b0').fx.burn, 'Fire'); assert.ok(r.events.some(e => e.news.some(n => n.uid === 'b0' && n.text === 'Immune')));
+  for (const [id, kind, hurts] of [['dragon', 'fire', 0], ['yeti', 'fire', R.fire], ['kraken', 'ice', 0], ['dragon', 'ice', R.ice]]) { const s = lay(`${id}@2`, 'cyclops@4'); s.tiles[0][2][kind] = { left: 3 }; assert.equal(lost(turn(s, 0), 'a0'), hurts, `${id} on ${kind}`); }
+  for (const [id, n] of [['griffin', 0], ['yeti', R.shock]]) { const s = lay(`${id}@2`, 'cyclops@4'); u(s, 'a0').fx.shock = { left: 2 }; assert.equal(lost(act(s, 'basic'), 'a0'), n, id); }
+  for (const k of ['fire', 'ice']) { const s = lay('griffin@2 dryad@4', 'cyclops@4'); assert.ok(!E.immune(u(s, 'a1'), k)); }
 });
