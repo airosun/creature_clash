@@ -4,7 +4,7 @@ import { CREATURES, BOSSES, TYPES, RULES as R, LANES, FIELD, TEAM_SIZE, POOL_SIZ
 import { comboOf } from './joint.js';
 
 export const HARMFUL = ['burn', 'shock', 'rooted', 'blind', 'defDown', 'weaken', 'curse', 'stone', 'charm', 'steam', 'stuck', 'omen', 'venom', 'sleep', 'bitten', 'starved'];
-const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'twin', 'veil', 'sure', 'drunk', 'sight', 'shape', 'mist', 'kettle', 'regrow', 'braced', 'shelter'];
+const HELPFUL = ['might', 'snow', 'guard', 'aloft', 'veil', 'sure', 'drunk', 'sight', 'shape', 'mist', 'kettle', 'regrow', 'braced', 'shelter'];
 export const FX_TEXT = {
   burn: ['Burn', `${R.burn} damage at the end of its turn`], shock: ['Shock', `${R.shock} damage when it acts`],
   rooted: ['Held', 'Cannot change lanes'], blind: ['Blind', '20% less damage, no critical hits, and cannot find weak spots'],
@@ -15,7 +15,7 @@ export const FX_TEXT = {
   stuck: ['Stuck', 'Cannot swap out or split from a joint attack'], omen: ['Death Omen', 'Takes 25% more damage from every attack'], sure: ['Take Aim', 'Its next attack cannot miss and is always a critical hit'],
   steady: ['Steady', 'Just recovered, so its break bar cannot drop'],
   might: ['Strengthened', 'Does more damage'], snow: ['Snow Shield', 'Takes 30% less damage'], guard: ['Harden', '40% more physical and special defense'],
-  aloft: ['Ascended', 'Takes 30% less damage and ignores harmful ground effects'], twin: ['Two bodies', 'Strikes twice and takes 30% less damage'],
+  aloft: ['Ascended', 'Takes 30% less damage and ignores harmful ground effects'], twin: ['Two bodies', 'Can only use basic attacks. Shares HP and charge with its other body, and takes 30% less damage'],
   venom: ['Venom', `${R.venom} damage per stack at the end of its turn, up to ${R.venomMax} stacks`], sleep: ['Asleep', 'Cannot act until a hit wakes it'],
   drunk: ['Drunk', 'Does 40% more damage, but each attack has a 25% chance to miss'], sight: ['Clear Sight', 'Its attacks cannot miss'],
   shape: ['Shapeshifted', 'Has the type, attack and defense of the creature it copied'],
@@ -40,7 +40,7 @@ export function dataOf(u) {
   const key = `${u.id}|${as}`; if (shapes.has(key)) return shapes.get(key);
   const { type, pa, sa, pd, sd, stat } = CREATURES[as] || BOSSES[as], x = { ...own, type, pa, sa, pd, sd, stat }; shapes.set(key, x); return x;
 }
-export const nameOf = u => dataOf(u).name;
+export const nameOf = u => dataOf(u).name + (u.half ? ' 2' : '');
 export const get = (s, uid) => s.units.find(u => u.uid === uid);
 export const active = (s, side) => s.units.filter(u => u.owner === side && u.lane != null && !u.ko);
 export const reserve = (s, side) => s.units.filter(u => u.owner === side && u.lane == null && !u.ko);
@@ -48,6 +48,30 @@ export const lanesOf = u => (dataOf(u).boss ? [1, 2, 3] : [u.lane]);
 export const inLane = (s, side, lane) => active(s, side).filter(u => lanesOf(u).includes(lane)).sort((a, b) => (a.lead ? 1 : 0) - (b.lead ? 1 : 0));
 export const leaderOf = (s, u) => (u.lead ? get(s, u.lead) : u);
 export const partners = (s, u) => active(s, u.owner).filter(x => x.lead === u.uid);
+// Golem's second body is a piece of its own. half says whose body it is. They share HP and charge.
+export const twinOf = (s, u) => s.units.find(x => x.half === u.uid && !x.ko);
+// A body that is gone stays on the list until the turn is over, so an attack in progress can still look it up.
+const gone = x => x.half && x.ko && x.lane == null;
+const openFor = (s, side, near) => [0, 1, 2, 3, 4].filter(l => !inLane(s, side, l).length && !s.tiles[side][l].block).sort((a, b) => Math.abs(a - near) - Math.abs(b - near) || Math.abs(a - 2) - Math.abs(b - 2))[0];
+function split(s, u) {
+  const lane = openFor(s, u.owner, u.lane); if (lane == null) return null;
+  const t = { ...makeUnit(u.id, `${u.uid}t`, u.owner, null), half: u.uid, lane, lastLane: lane, pow: u.pow, max: u.max, hp: u.hp, charge: u.charge, was: { hp: u.hp, charge: u.charge }, fx: { twin: { ...u.fx.twin } } };
+  s.units.push(t); return t;
+}
+// Whatever one body gained or lost since last time counts for the other. Only an attack or effect that can knock out goes below 1 HP.
+function mirror(s, floor = 1) {
+  for (const t of s.units) if (t.half && !t.ko) {
+    const u = get(s, t.half); if (u.ko) continue;
+    u.hp = Math.min(u.max, Math.max(floor, u.hp + t.hp - t.was.hp)); u.charge = Math.min(R.full, Math.max(0, u.charge + t.charge - t.was.charge));
+    t.hp = t.was.hp = u.hp; t.charge = t.was.charge = u.charge;
+  }
+}
+// Takes the second body off the field. Returns the lane it stood in.
+function join(s, u) {
+  const t = s.units.find(x => x.half === u.uid && x.lane != null); if (!t) return null;
+  mirror(s); const lane = t.lane; for (const k of Object.keys(t.st)) u.st[k] += t.st[k];
+  delete u.fx.twin; t.ko = true; t.lane = t.lead = null; t.fx = {}; fixStacks(s, u.owner); return lane;
+}
 export const has = (u, k) => !!u.fx[k];
 // Only Earthquake reaches a creature that is underground.
 export const under = u => !!u.fx.burrow;
@@ -234,6 +258,8 @@ export function jointHits(s, lead, target = null) {
 }
 export function readyError(s, u, kind) {
   if (kind === 'basic') return null;
+  if (has(u, 'twin')) return 'Only basic attacks while split';
+  if (kind === 'special' && dataOf(u)[kind].split && openFor(s, u.owner, u.lane) == null) return 'No open lane to split into';
   if (u.lead || partners(s, u).length) return 'Only basic attacks while joined';
   if (has(u, 'curse')) return 'Locked by Curse';
   if (u.cd[kind]) return `Ready in ${u.cd[kind]} turn${u.cd[kind] > 1 ? 's' : ''}`;
@@ -274,7 +300,7 @@ export function placeError(s, side, place = {}) {
   if (new Set(solo).size !== solo.length) return 'Two creatures cannot share a lane unless one joins the other.';
   return null;
 }
-export const canSwap = (s, u) => !s.swapCd[u.owner] && canAct(u) && !has(u, 'stuck') && reserve(s, u.owner).length > 0 && !dataOf(u).boss;
+export const canSwap = (s, u) => !s.swapCd[u.owner] && canAct(u) && !has(u, 'stuck') && !has(u, 'twin') && reserve(s, u.owner).length > 0 && !dataOf(u).boss;
 function doMoves(s, side, orders, ev) {
   const us = active(s, side), place = orders.place || {}, left = [];
   let moved = false;
@@ -365,11 +391,11 @@ export function ordersError(s, orders) {
 }
 
 /* ---------- playing a turn ---------- */
-const snapshot = s => clone({ units: s.units, tiles: s.tiles, active: s.active, round: s.round, swapCd: s.swapCd, wave: s.wave, waves: s.waves, intent: s.intent });
+const snapshot = s => clone({ units: s.units.filter(x => !gone(x)), tiles: s.tiles, active: s.active, round: s.round, swapCd: s.swapCd, wave: s.wave, waves: s.waves, intent: s.intent });
 export function resolveTurn(s0, orders = {}) {
   const s = clone(s0), side = s.active, foe = 1 - side, events = []; news = [];
   if (!bossOf(s, side)) { const err = ordersError(s, orders); if (err) return { error: err }; }
-  const ev = e => { events.push({ side, tiles: [], dmg: [], ...e, news, view: snapshot(s) }); news = []; };
+  const ev = e => { mirror(s); events.push({ side, tiles: [], dmg: [], ...e, news, view: snapshot(s) }); news = []; };
   const wasBroken = active(s, side).filter(u => u.broken);
   const T = { s, side, foe, ev, over: false };
 
@@ -387,7 +413,7 @@ export function resolveTurn(s0, orders = {}) {
     }
   }
   if (!T.over) endOfTurn(T, wasBroken);
-  finish(T); news = [];
+  finish(T); mirror(s); s.units = s.units.filter(x => !gone(x)); news = [];
   return { state: s, events };
 }
 
@@ -416,8 +442,10 @@ function showTaken(T) {
 function heal(u, n, by, quiet) { if (has(u, 'bitten')) { if (!quiet && u.hp < u.max && !news.some(x => x.uid === u.uid && x.fx === 'bitten')) note(u, 'Cannot be healed', 'bad', 'bitten'); return 0; } const h = Math.min(u.max - u.hp, Math.round(n)); u.hp += h; if (h && !quiet) note(u, `+${h} HP`, 'good'); if (by) by.st.healed += h; return h; }
 // Takes HP off and handles knockouts. Returns HP lost.
 function hurt(T, u, n, by, kos) {
+  const own = u.half ? get(T.s, u.half) : u, twin = twinOf(T.s, own); if (twin) mirror(T.s);
   const lost = Math.min(u.hp, n); u.hp -= lost; u.st.taken += lost; if (by) by.st.dealt += lost;
-  if (u.hp <= 0 && !u.ko) { u.ko = true; if (by) by.st.kos++; kos.push(u); }
+  if (twin) mirror(T.s, 0);
+  if (own.hp <= 0 && !own.ko) { own.ko = true; if (twin) twin.ko = true; if (by) by.st.kos++; kos.push(own); }
   return lost;
 }
 // Valkyrie's gift. On the creature's own turn it should not lose a turn of it right away.
@@ -425,7 +453,7 @@ function choose(s, u, fresh = s.active === u.owner) { boost(s, u, R.chosenGain);
 function settle(T, kos) {
   const { s, ev } = T;
   for (const u of kos) {
-    const where = [{ side: u.owner, lane: u.lane }];
+    join(s, u); const where = [{ side: u.owner, lane: u.lane }];
     if (u.id === 'phoenix' && !u.reborn) { u.reborn = true; u.ko = false; u.hp = Math.round(u.max * R.rebirth); u.fx = {}; u.broken = false; u.brk = dataOf(u).brk; fixStacks(s, u.owner); ev({ kind: 'rebirth', side: u.owner, text: `Rebirth: @${u.uid} rises from its ashes with ${u.hp} HP.`, tiles: where, actor: u.uid }); continue; }
     ev({ kind: 'ko', side: u.owner, text: `@${u.uid} is knocked out.`, tiles: where, uid: u.uid });
     u.lead = null; u.lane = null; u.fx = {}; u.broken = false; fixStacks(s, u.owner);
@@ -570,7 +598,7 @@ function jointAttack(T, lead) {
 }
 
 // Bonuses that depend on the user's own state, and on how hurt the target is. The CPU reads these too.
-export const powerOf = (s, u, mv, lane = u.lane) => mv.power * (mv.aloftMult && has(u, 'aloft') ? mv.aloftMult : 1) * (mv.litMult && s.tiles[u.owner][lane].light ? mv.litMult : 1) * (mv.dead ? 1 + R.dead * s.units.filter(x => x.ko).length : 1);
+export const powerOf = (s, u, mv, lane = u.lane) => mv.power * (mv.aloftMult && has(u, 'aloft') ? mv.aloftMult : 1) * (mv.litMult && s.tiles[u.owner][lane].light ? mv.litMult : 1) * (mv.dead ? 1 + R.dead * s.units.filter(x => x.ko && !x.half).length : 1);
 export const finisher = (mv, v, from, s) => (mv.prey && HARMFUL.some(k => has(v, k)) ? mv.prey : 1) * (mv.gloomMult && s && !dataOf(v).boss && s.tiles[v.owner][v.lane].dark ? mv.gloomMult : 1) * (mv.finish && v.hp < v.max / 3 ? mv.finish : 1) * (mv.venomMult ? 1 + mv.venomMult * (v.fx.venom?.n || 0) : 1) * (mv.sides && !lanesOf(v).includes(from) ? mv.sides : 1);
 // Moves made of many small bites: who each one lands on. scatter picks at random, otherwise they are shared out, starting straight ahead.
 function bitten(s, mv, vs, from) {
@@ -609,7 +637,6 @@ function useMove(T, u, a) {
   const lanes = mv.aim === 'random3' ? pickN(s, [0, 1, 2, 3, 4], 3).sort() : aimLanes(u, mv, a.target), from = u.lane;
   const vs = victims(s, foe, u.lane, lanes), pow = powerOf(s, u, mv);
   const hits = (mv.bites ? bitten(s, mv, vs, u.lane) : vs).map(v => ({ by: u, power: pow * finisher(mv, v.u, from, s), opt: {}, v })), sick = mv.passOn ? HARMFUL.filter(k => has(u, k)).map(k => [k, u.fx[k].left]) : [];
-  if (has(u, 'twin')) hits.push(...vs.map(v => ({ by: u, power: pow * finisher(mv, v.u, from, s) / 2, opt: {}, v })));
   const rows = strike(T, u, hits, { ...base, tiles: lanes.map(l => ({ side: foe, lane: l })) }, { brk: mv.brk || 0, inflict: mv.carry ? [] : [...(mv.inflict || []), ...sick], drain: mv.drain || 0, leech: mv.leech || 0, passed: sick.map(([k]) => k), dream: !!mv.dream, reap: mv.reap || 0, feast: mv.feast || 1, behead: mv.behead || 0 });
   if (mv.push || mv.pullIn) shove(T, u, rows, from, !!mv.push);
   if (mv.team) { for (const x of active(s, side)) addFx(s, x, mv.team[0], mv.team[1], { fresh: true, ...(mv.team[2] ? { val: mv.team[2] } : {}) }); ev({ kind: 'heal', text: mv.cheer || 'Every ally sees clearly. Their attacks cannot miss next turn.', tiles: active(s, side).map(x => ({ side, lane: x.lane })) }); }
@@ -677,8 +704,9 @@ function support(T, u, mv, target, base) {
     if (mv.allyGain) boost(s, x, mv.allyGain);
   }
   for (const [k, n] of mv.self || []) addFx(s, u, k, n, k === 'burrow' ? { foe: true } : { fresh: true });
+  const twin = mv.split && split(s, u); if (twin) bits.unshift(`A second body steps into lane ${twin.lane + 1}`);
   if (!bits.length && mv.aim !== 'self' && !mv.beside) bits.push(`${who.map(x => `@${x.uid}`).join(', ')} ${who.length > 1 ? 'are' : 'is'} strengthened`.replace('strengthened', { snow: 'shielded', veil: 'veiled', regrow: 'filled with new growth', drum: 'fired up' }[mv.buff ? mv.buff[0] : 'drum'] || 'strengthened'));
-  ev({ ...base, kind: 'support', text: `${base.text} ${bits.length ? bits.join('. ') + '.' : ''}`.trim(), tiles: who.map(x => ({ side, lane: x.lane })), healed: !!mv.heal });
+  ev({ ...base, kind: 'support', text: `${base.text} ${bits.length ? bits.join('. ') + '.' : ''}`.trim(), tiles: who.map(x => ({ side, lane: x.lane })), healed: !!mv.heal, ...(twin ? { split: twin.lane } : {}) });
 }
 
 /* ---------- bosses ---------- */
@@ -740,6 +768,7 @@ function endOfTurn(T, wasBroken) {
     if (inLane(s, foe, u.lane).some(m => m.id === 'medusa' && canAct(m)) && u.id !== 'pegasus' && !dataOf(u).boss && addFx(s, u, 'rooted', 1)) ev({ kind: 'debuff', text: `Petrifying Gaze: @${u.uid} cannot move next turn.`, tiles: [{ side, lane: u.lane }] });
     showTaken(T);
   }
+  for (const u of active(s, side)) if (!u.half && twinOf(s, u) && !has(u, 'twin')) { const lane = join(s, u); ev({ kind: 'step', text: `The second body crumbles into clay. @${u.uid} is whole again.`, tiles: [{ side, lane }, { side, lane: u.lane }] }); }
   for (const u of active(s, foe)) for (const [k, f] of Object.entries(u.fx)) if (f.foe && --f.left <= 0) delete u.fx[k];
   for (const t of s.tiles[side]) for (const k of Object.keys(t)) if (--t[k].left <= 0) delete t[k];
   for (const u of s.units) if (u.owner === side) for (const k of ['skill', 'special', 'joint']) if (u.cd[k]) u.cd[k]--;
@@ -749,22 +778,23 @@ function endOfTurn(T, wasBroken) {
 }
 function finish(T) {
   const { s, ev } = T;
-  const alive = p => s.units.some(u => u.owner === p && !u.ko);
+  const alive = p => s.units.some(u => u.owner === p && !u.ko), whole = () => { for (const u of [...s.units]) if (!u.half) join(s, u); };
   if (alive(0) && !alive(1) && s.wave && s.wave < s.waves) {
+    whole();
     for (const u of s.units) if (u.owner === 0) { u.fx = {}; if (!u.ko) heal(u, u.max * 0.35, null, true); u.broken = false; u.brk = dataOf(u).brk; }
     fill(T, 0); spawnWave(s);
     s.active = s.first = 0; s.turn++; s.round++;
     ev({ kind: 'wave', side: 1, text: s.order[s.wave - 1] ? `${BOSSES[s.order[s.wave - 1]].name} appears!` : `Wave ${s.wave} of ${s.waves} begins.`, tiles: active(s, 1).map(u => ({ side: 1, lane: u.lane })) });
     return;
   }
-  if (!alive(0) || !alive(1)) { s.phase = 'over'; s.winner = alive(0) ? 0 : alive(1) ? 1 : 'draw'; return; }
+  if (!alive(0) || !alive(1)) { whole(); s.phase = 'over'; s.winner = alive(0) ? 0 : alive(1) ? 1 : 'draw'; return; }
   fill(T, 0); fill(T, 1);
   s.active = 1 - s.active; s.turn++; if (s.active === s.first) s.round++;
 }
 // The reserve steps in when a place on the field opens up.
 function fill(T, p) {
   const { s, ev } = T;
-  while (reserve(s, p).length && active(s, p).length < FIELD && !bossOf(s, p)) {
+  while (reserve(s, p).length && active(s, p).filter(u => !u.half).length < FIELD && !bossOf(s, p)) {
     const r = reserve(s, p)[0], gap = [0, 1, 2, 3, 4].filter(l => !inLane(s, p, l).length && !s.tiles[p][l].block);
     const lanes = gap.length ? gap : [0, 1, 2, 3, 4].filter(l => !inLane(s, p, l).length);
     r.lane = lanes.sort((a, b) => (s.tiles[p][a].fire ? 9 : 0) - (s.tiles[p][b].fire ? 9 : 0) || Math.abs(a - 2) - Math.abs(b - 2) || a - b)[0];

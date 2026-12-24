@@ -246,9 +246,10 @@ test('everything that lands on a creature or lane is announced', () => {
       const r = E.resolveTurn(s, botOrders(s, 'normal')); let prev = s;
       for (const e of [...r.events, { news: [], view: r.state, kind: 'end' }]) {
         for (const u of e.view.units) {
-          const o = prev.units.find(x => x.uid === u.uid); if (u.ko || u.lane == null || u.id === 'caladrius') continue;   // what Caladrius takes on is announced one event later
+          const o = prev.units.find(x => x.uid === u.uid); if (u.ko || u.lane == null || u.id === 'caladrius' || !o) continue;   // what Caladrius takes on is announced one event later
           for (const f in u.fx) if (!o.fx[f] || u.fx[f].left > o.fx[f].left) assert.ok(e.news.some(n => n.uid === u.uid && n.text.startsWith(E.FX_TEXT[f][0])), `${f} on ${u.id} during ${e.kind}`);
-          if (u.hp > o.hp && e.kind !== 'rebirth') assert.ok(e.news.some(n => n.uid === u.uid && n.text === `+${u.hp - o.hp} HP`) || e.news.filter(n => n.uid === u.uid && /HP$/.test(n.text)).length, `healing on ${u.id} during ${e.kind}`);
+          const both = n => n.uid === u.uid || n.uid === u.half || n.uid === `${u.uid}t`;   // Golem's two bodies share healing
+          if (u.hp > o.hp && e.kind !== 'rebirth') assert.ok(e.news.some(n => n.uid === u.uid && n.text === `+${u.hp - o.hp} HP`) || e.news.filter(n => both(n) && /HP$/.test(n.text)).length, `healing on ${u.id} during ${e.kind}`);
         }
         for (const p of [0, 1]) for (let l = 0; l < 5; l++) for (const g in e.view.tiles[p][l]) if (!prev.tiles[p][l][g]) assert.ok(e.news.some(n => n.side === p && n.lane === l && n.tone === 'ground'), `${g} during ${e.kind}`);
         prev = e.view;
@@ -392,4 +393,29 @@ test('Golem braces and shelters the allies beside it', () => {
 test('Unicorn heals those it cleanses and lights three lanes', () => {
   const s = lay('unicorn@2 dragon@3 yeti@1', 'cyclops@4'); u(s, 'a1').fx.weaken = { left: 3 }; u(s, 'a1').hp = u(s, 'a2').hp = 100; let r = turn(s, 0); assert.ok(!u(r, 'a1').fx.weaken); assert.equal(u(r, 'a1').hp, 100 + Math.round(CREATURES.dragon.hp * R.horn)); assert.equal(u(r, 'a2').hp, 100, 'nothing to cleanse');
   r = act(ready(lay('unicorn@2', 'cyclops@4')), 'special'); assert.deepEqual(r.state.tiles[0].map(t => !!t.light), [false, true, true, true, false]); r = act(ready(lay('unicorn@0', 'cyclops@4')), 'special'); assert.deepEqual(r.state.tiles[0].map(t => !!t.light), [true, true, false, false, false]);
+});
+
+const splitUp = (mine = 'golem@2 dragon@4 yeti@0 griffin@r', foes = 'cyclops@2 dragon@1 medusa@0') => { const r = act(ready(lay(mine, foes)), 'special'); r.state.active = 0; return r; };
+test('Golem splits into two bodies that move and attack on their own', () => {
+  const r = splitUp(), s = r.state, b = E.twinOf(s, u(s, 'a0')); assert.ok(b); assert.equal(E.active(s, 0).length, 4); assert.ok([1, 3].includes(b.lane)); assert.equal(E.reserve(s, 0).length, 1, 'the reserve stays out');
+  for (const k of ['skill', 'special']) for (const x of [u(s, 'a0'), b]) { x.charge = 100; assert.match(E.readyError(s, x, k), /split/); x.charge = 0; }
+  assert.ok(!E.canSwap(s, u(s, 'a0')) && !E.canSwap(s, b));
+  const spare = [0, 1, 2, 3, 4].filter(l => !E.inLane(s, 0, l).length)[0], go = turn(s, 0, { place: { [b.uid]: { lane: spare } }, act: { a0: { kind: 'basic' }, [b.uid]: { kind: 'basic' } } });
+  assert.equal(E.get(go.state, b.uid).lane, spare); assert.equal(u(go, 'a0').lane, 2); assert.equal(go.events.filter(e => e.move === 'golem.basic').length, 2);
+});
+test('The two bodies share HP and charge, and fall together', () => {
+  let s = splitUp().state, b = E.twinOf(s, u(s, 'a0')); s.units = s.units.filter(x => x.uid !== 'b1' && x.uid !== 'b2'); const hp = u(s, 'a0').hp;
+  u(s, 'b0').lane = b.lane; let r = turn(s, 1, { act: { b0: { kind: 'basic' } } }); const n = lost(r, b.uid); assert.ok(n > 0); assert.equal(u(r, 'a0').hp, hp - n); assert.equal(E.get(r.state, b.uid).hp, hp - n); assert.equal(u(r, 'a0').charge, E.get(r.state, b.uid).charge); assert.ok(u(r, 'a0').charge > 0);
+  s = splitUp().state; b = E.twinOf(s, u(s, 'a0')); u(s, 'a0').hp = b.hp = b.was.hp = 5; s.units = s.units.filter(x => !['b1', 'b2'].includes(x.uid)); u(s, 'b0').lane = b.lane;
+  r = turn(s, 1, { act: { b0: { kind: 'basic' } } }); assert.ok(u(r, 'a0').ko); assert.ok(!E.get(r.state, b.uid)); assert.equal(r.events.filter(e => e.kind === 'ko').length, 1); assert.equal(E.active(r.state, 0).length, 3, 'one reserve comes in');
+});
+test('Golem is whole again after two of its own turns, and needs an open lane to split', () => {
+  let s = splitUp().state, n = 0; while (E.twinOf(s, u(s, 'a0')) && n < 9) { s = turn(s, 0).state; n++; if (E.twinOf(s, u(s, 'a0'))) s = turn(s, 1).state; } assert.equal(n, 2); assert.equal(s.units.length, 7); assert.ok(!u(s, 'a0').fx.twin);
+  const w = ready(lay('golem@2 dragon@4 yeti@0', 'cyclops@2')); w.tiles[0][1].block = w.tiles[0][3].block = { left: 2 }; assert.match(E.readyError(w, u(w, 'a0'), 'special'), /No open lane/);
+  const j = splitUp().state, b = E.twinOf(j, u(j, 'a0')), q = turn(j, 0, { place: { [b.uid]: { lane: 2, lead: 'a0' } }, act: { a0: { kind: 'basic' } } }); assert.ok(q.events.some(e => e.combo === 'Earthquake'), 'the bodies can join each other');
+});
+test('Battles with Golem on both sides always finish cleanly', () => {
+  let k = 5; const rand = () => (k = (k * 16807) % 2147483647) / 2147483647, T = ['golem', 'dryad', 'harpy', 'cusith'].map((id, i) => ({ id, lane: i < 3 ? i + 1 : null })); let seen = 0;
+  for (let i = 0; i < 60; i++) { let s = E.createBattle({ teams: [T, T], seed: i * 91 + 3 }), n = 0; while (s.phase !== 'over' && n++ < 200) { const r = E.resolveTurn(s, botOrders(s, 'hard', rand)); assert.equal(r.error, undefined, r.error); s = r.state; for (const x of s.units.filter(y => y.half)) { seen++; const o = E.get(s, x.half); assert.equal(o.hp, x.hp); assert.ok(!o.ko && o.fx.twin); } for (const p of [0, 1]) { assert.ok(E.active(s, p).filter(x => !x.half).length <= 3); const L = E.active(s, p).filter(x => !x.lead).map(x => x.lane); assert.equal(new Set(L).size, L.length); } } assert.equal(s.phase, 'over'); assert.equal(s.units.length, 8); }
+  assert.ok(seen > 50);
 });

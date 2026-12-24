@@ -39,7 +39,7 @@ export function bestAct(s, u, lane = u.lane) {
     const mv = E.moveOf(u, kind), src = mv.src || u.id;
     if (mv.power) {
       let extra = 0;
-      const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v, i, vs) => n + hitValue(s, u, v, E.powerOf(s, u, mv, lane) * E.finisher(mv, v.u, lane, s) * (mv.bites ? mv.bites / vs.length : 1) * (u.id === 'orochi' && vs.length > 1 ? R.heads : 1) * (E.has(u, 'twin') ? 1.5 : 1) * (E.has(u, 'sure') ? 1.4 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0) + (mv.leech ? 15 : 0) + (mv.feast ? 10 : 0) + (mv.behead && v.u.hp - E.damageOf(s, u, v.u, mv.power) < v.u.max * mv.behead ? 60 : 0) + (mv.drain ? Math.min(mv.drain, v.u.charge) * 0.4 : 0) + (u.id === 'wyvern' ? 14 : 0) + (u.id === 'kumiho' ? Math.min(R.bead, v.u.charge) * 0.8 : 0) + (mv.dream && v.dir === 'center' ? 35 : 0) + (u.id === 'ravens' && vs.length > 1 ? 4 : 0) + (mv.reap && E.damageOf(s, u, v.u, mv.power) >= v.u.hp ? 60 : 0), 0) + (mv.team ? (mv.team[0] === 'might' ? 30 : 6) : 0) + (mv.ground ? 8 : 0);
+      const score = lanes => E.victims(s, foe, lane, lanes).reduce((n, v, i, vs) => n + hitValue(s, u, v, E.powerOf(s, u, mv, lane) * E.finisher(mv, v.u, lane, s) * (mv.bites ? mv.bites / vs.length : 1) * (u.id === 'orochi' && vs.length > 1 ? R.heads : 1) * (E.has(u, 'sure') ? 1.4 : 1), {}, mv.brk) + (mv.inflict ? 12 : 0) + (mv.leech ? 15 : 0) + (mv.feast ? 10 : 0) + (mv.behead && v.u.hp - E.damageOf(s, u, v.u, mv.power) < v.u.max * mv.behead ? 60 : 0) + (mv.drain ? Math.min(mv.drain, v.u.charge) * 0.4 : 0) + (u.id === 'wyvern' ? 14 : 0) + (u.id === 'kumiho' ? Math.min(R.bead, v.u.charge) * 0.8 : 0) + (mv.dream && v.dir === 'center' ? 35 : 0) + (u.id === 'ravens' && vs.length > 1 ? 4 : 0) + (mv.reap && E.damageOf(s, u, v.u, mv.power) >= v.u.hp ? 60 : 0), 0) + (mv.team ? (mv.team[0] === 'might' ? 30 : 6) : 0) + (mv.ground ? 8 : 0);
       if (mv.healAll) hurtNow(s, u.owner).forEach(([x, gap]) => { extra += Math.min(x.max * mv.healAll, gap) * 0.9; });
       if (mv.after) extra += 14;
       if (mv.ownWide) hurtNow(s, u.owner).forEach(([x, gap]) => { if (Math.abs(x.lane - lane) <= 1 && x.id !== 'vampire') extra += Math.min(gap, 45) * 0.5; });
@@ -82,7 +82,7 @@ export function bestAct(s, u, lane = u.lane) {
 const FX_WORTH = { burn: 12, shock: 12, weaken: 11, blind: 14, steam: 16, defDown: 12, rooted: 8, curse: 10, stuck: 3 };
 function comboValue(s, x, members, vs) {
   let v = (x.gain || 0) * 0.4 * members.length + (x.hasten || 0) * 6 + (x.ground ? 8 : 0) + (x.own ? 10 : 0) + (x.buff ? 18 : 0) + (x.buff2 ? 14 : 0);
-  for (const { u } of vs) { for (const [k, n] of x.inflict || []) v += FX_WORTH[k] * (1 + (n - 1) * 0.6); v += Math.min(x.drain || 0, u.charge) * 0.5 + (x.strip && ['might', 'snow', 'guard', 'aloft', 'twin'].some(k => u.fx[k]) ? 15 : 0); }
+  for (const { u } of vs) { for (const [k, n] of x.inflict || []) v += FX_WORTH[k] * (1 + (n - 1) * 0.6); v += Math.min(x.drain || 0, u.charge) * 0.5 + (x.strip && ['might', 'snow', 'guard', 'aloft'].some(k => u.fx[k]) ? 15 : 0); }
   if (x.heal) v += Math.min(60 * x.heal, members.reduce((n, a) => n + a.max - a.hp, 0));
   if (x.healAll) v += E.active(s, members[0].owner).reduce((n, a) => n + Math.min(a.max * x.healAll, a.max - a.hp), 0);
   return v + ((x.splash || 0) + (x.bounce || 0)) * 40;
